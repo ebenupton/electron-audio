@@ -1,25 +1,34 @@
 \ ============================================================================
-\ LPH loader (main RAM &0900), run by !BOOT.  Finds NSTREAM + 1 sideways RAM
-\ banks, loads LPB0.. into them (the stream's banks, then the tracker's),
-\ patching each image's bank numbers first, verifies them all, loads LPM (the
-\ samples for &1E00-&7FFF), then, with interrupts off for good, copies the low
-\ samples down from where they are parked in the last stream bank (by a
-\ routine at &0300: the copy runs over this loader) and starts the stream's
-\ player in the first.
+\ The loader (main RAM &0900), run by !BOOT.
+\
+\ Finds the sideways RAM banks (16K of RAM with no ROM in it, aliases counted
+\ once) and needs NBANKS of them.  Loads each image LTBn at &2000, patches it,
+\ copies it into its bank and checks the copy by a sum.  Image 0 is the
+\ mixer's bank: it is given the number of the first stream bank.  The others
+\ are stream banks: each is given the mixer's bank number wherever a handler
+\ pages back to it (the table in lpt2load_tab.asm), and the number of the next
+\ stream bank as its BANK record's argument.  The last bank also holds main
+\ RAM from &0200 (the start code, then samples), parked there because the
+\ filing system needs low memory until the last file is in.
+\
+\ Then LTM (the rest of the samples) is loaded where it lives, the palette is
+\ set to black (the samples are in screen memory) and, with interrupts off
+\ for good, a routine at &0100 copies the parked pages down and jumps to the
+\ start code at &0200: the display sync (vsync.asm), then the player at &8000.
+\
+\ Assembled by tools/lpt3.py, which writes the two included files.
 \ ============================================================================
 
-INCLUDE "build/lph/lphload_cfg.asm"    \ NSTREAM, PNB, PXH, INIT, PARK, PARKPAGES, LO0 (lphybrid.py)
-NBANKS = NSTREAM + 1
-TRAMP = &0300
+INCLUDE "build/lpt/lpt2load_cfg.asm"    \ NBANKS, BTAB, PARK (in the last bank: main RAM from &0200), NPARK (pages)
 
 OSWRCH = &FFEE
 OSCLI  = &FFF7
 ULA_PG = &FE05
 ROMSEL = &F4
-zp = &70                 \ &70-&77 scratch (LPSTUB re-initialises)
 tmp = &70 : tmp2 = &71 : cnt = &72 : idx = &73
 ptr = &74                \ (2)
 sl = &76 : sh = &77      \ checksum
+TRAMP = &0100
 
 ORG &0900
 .start
@@ -71,16 +80,7 @@ ORG &0900
 .ard
     LDA ROMSEL : STA ULA_PG
     CLI
-    \ report
     LDX #LO(m_ram) : LDY #HI(m_ram) : JSR prs
-    LDY #0
-.pr1
-    CPY cnt : BEQ pr1d
-    LDA cand, Y : JSR phex : LDA #' ' : JSR OSWRCH
-    INY
-    BNE pr1
-.pr1d
-    LDX #LO(m_good) : LDY #HI(m_good) : JSR prs
     LDY #0
 .pr2
     CPY idx : BEQ pr2d
@@ -92,9 +92,8 @@ ORG &0900
     CMP #NBANKS
     BCS enough
     LDX #LO(m_few) : LDY #HI(m_few) : JSR prs
-    JMP wait
+    RTS
 .enough
-    \ load LPB0.. into the first NBANKS good banks, checksumming each
     LDX #LO(m_load) : LDY #HI(m_load) : JSR prs
     LDA #0 : STA idx
 .ld
@@ -103,20 +102,34 @@ ORG &0900
     STA cmdb + 8
     JSR OSWRCH
     LDX #LO(cmdb) : LDY #HI(cmdb) : JSR OSCLI
-    LDX idx
+    LDA idx                  \ (not in the mixer's own image: there those addresses hold other code)
+    BEQ nofx
+    LDY #NFIX - 1            \ the mixer's bank number, into every handler that pages back to it
+.fx
+    LDA fixlo, Y : STA ptr
+    LDA fixhi, Y : STA ptr + 1
+    LDA good
+    LDX #0
+    STA (ptr, X)
+    DEY
+    BPL fx
+.nofx
+    LDX idx                  \ the next stream bank (the first, after the last)
+    INX
+    CPX #NBANKS
+    BNE nw
+    LDX #1
+.nw
     LDA good, X
-    STA bankmap, X
-    CPX #NSTREAM
-    BEQ ptrk
-    LDA good + 1, X           \ the next stream bank (unused in the last)
-    STA &2000 + PNB - &8000
-    LDA good + NSTREAM        \ the tracker's bank
-    STA &2000 + PXH - &8000
-    JMP pdone
-.ptrk
-    LDA good                  \ the stream's first bank
-    STA &2001
-.pdone
+    LDY idx
+    BNE ns
+    STA &2000 + SBANK - &8000    \ the mixer's image: where the stream starts
+    JMP nd
+.ns
+    STA &2000 + BARG - &8000     \ a stream image: its BANK record's argument
+.nd
+    JSR csum2
+    LDA sl : STA tmp : LDA sh : STA tmp2
     LDX idx
     LDA good, X
     TAX
@@ -124,95 +137,56 @@ ORG &0900
     JSR page
     JSR copy
     JSR csum
-    LDX idx
-    LDA sl : STA sum_l, X
-    LDA sh : STA sum_h, X
     LDA ROMSEL : STA ULA_PG
     CLI
+    LDA sl : CMP tmp : BNE vbad
+    LDA sh : CMP tmp2 : BNE vbad
     INC idx
     LDA idx
     CMP #NBANKS
     BNE ld
-    \ all loaded: check each again
-    LDX #LO(m_ver) : LDY #HI(m_ver) : JSR prs
-    LDA #0 : STA idx : STA tmp2
-.vl
-    LDX idx
-    LDA bankmap, X
-    TAX
-    SEI
-    JSR page
-    JSR csum
-    LDA ROMSEL : STA ULA_PG
-    CLI
-    LDX idx
-    LDA sl : CMP sum_l, X : BNE vbad
-    LDA sh : CMP sum_h, X : BNE vbad
-    LDA #'.' : JSR OSWRCH
-    JMP vn
-.vbad
-    INC tmp2
-    LDA #'X' : JSR OSWRCH
-.vn
-    INC idx
-    LDA idx
-    CMP #NBANKS
-    BNE vl
-    LDA tmp2
-    BNE vfail
-    LDX #LO(m_ok) : LDY #HI(m_ok) : JSR prs
     JMP go
-.vfail
+.vbad
     LDX #LO(m_bad) : LDY #HI(m_bad) : JSR prs
-    JSR wait                      \ play anyway: it shows what we hear
+    RTS
 .go
     LDX #LO(m_main) : LDY #HI(m_main) : JSR prs
-    LDX #LO(m_curs) : LDY #HI(m_curs) : JSR prn  \ cursor off: its flash XORs screen memory, where SDM lands
+    LDX #LO(m_curs) : LDY #HI(m_curs) : JSR prn
     LDX #LO(cmdm) : LDY #HI(cmdm) : JSR OSCLI
     SEI
+    LDX #7
+.pal
+    LDA #&FF : STA &FE08, X       \ every colour black: the samples are in screen memory
+    DEX
+    BPL pal
     LDY #tramp_end - tramp - 1
 .tc
     LDA tramp, Y : STA TRAMP, Y
     DEY
     BPL tc
-    LDA good + NSTREAM - 1 : STA TRAMP + (t_b1 - tramp) + 1
-    LDA good : STA TRAMP + (t_b0 - tramp) + 1
+    LDA good + NBANKS - 1 : STA TRAMP + (t_b1 - tramp) + 1
+    LDA good : STA &7F
     JMP TRAMP
 
-\ runs at TRAMP: the parked samples from the last stream bank to LO0, then the player
+\ runs at TRAMP: main RAM from &0200 (the start code, then samples) out of the last bank, then the start code
 .tramp
     LDA #12 : STA ULA_PG
 .t_b1
     LDA #0 : STA ULA_PG
-    LDX #PARKPAGES
+    LDX #NPARK
     LDY #0
 .t_s
     LDA PARK, Y
 .t_d
-    STA LO0, Y
+    STA PARKTO, Y
     INY
     BNE t_s
     INC TRAMP + (t_s - tramp) + 2
     INC TRAMP + (t_d - tramp) + 2
     DEX
     BNE t_s
-    LDA #12 : STA ULA_PG
-.t_b0
-    LDA #0 : STA ULA_PG
-    JMP INIT
+    JMP PARKTO
 .tramp_end
-.wait
-    \ about 6 s to read the screen
-    LDX #30
-.w1
-    LDY #0
-.w2
-    LDA #0
-.w3
-    SEC : SBC #1 : BNE w3
-    DEY : BNE w2
-    DEX : BNE w1
-    RTS
 
 \ page bank X (through 12, as the ULA needs from the internal ROMs)
 .page
@@ -271,10 +245,16 @@ ORG &0900
     BNE cc
     RTS
 
-\ 16-bit sum of &8000-&BFFF into sl/sh
+\ 16-bit sum of &8000-&BFFF (csum) or &2000-&5FFF (csum2) into sl/sh
+.csum2
+    LDA #&20
+    BNE cs0
 .csum
-    LDA #0 : STA sl : STA sh
-    STA ptr : LDA #&80 : STA ptr + 1
+    LDA #&80
+.cs0
+    STA ptr + 1
+    CLC : ADC #&40 : STA cnt
+    LDA #0 : STA sl : STA sh : STA ptr
     LDY #0
 .ck
     LDA (ptr), Y
@@ -286,7 +266,7 @@ ORG &0900
     BNE ck
     INC ptr + 1
     LDA ptr + 1
-    CMP #&C0
+    CMP cnt
     BNE ck
     RTS
 
@@ -324,24 +304,19 @@ ORG &0900
     ADC #'0'
     JMP OSWRCH
 
-.cmdb EQUS "LOAD LPB0 2000", 13
-.cmdm EQUS "LOAD LPM", 13
+.cmdb EQUS "LOAD LTB0 2000", 13
+.cmdm EQUS "LOAD LTM", 13
 .m_curs EQUB 10, 23, 1, 0, 0, 0, 0, 0, 0, 0, 0
-.m_main EQUS "Samples... (BREAK to stop)", 13, 10, 0
-.m_title EQUS "LOST PATROL: stream, then decoded", 13, 10, 0
+.m_main EQUS 13, 10, "Samples; then the screen goes dark", 13, 10, 0
+.m_title EQUS 10, "LOST PATROL: mixed as it plays", 13, 10, 10, 0
 .m_ram EQUS "RAM banks: ", 0
-.m_good EQUS 13, 10, "Unaliased: ", 0
 .m_few EQUS 13, 10, "NOT ENOUGH (need ", '0' + NBANKS, ")", 13, 10, 0
 .m_load EQUS 13, 10, "Loading ", 0
-.m_ver EQUS 13, 10, "Verify ", 0
-.m_ok EQUS " all OK", 13, 10, 0
-.m_bad EQUS " BAD BANKS", 13, 10, 0
+.m_bad EQUS " BAD BANK", 13, 10, 0
+INCLUDE "build/lpt/lpt2load_tab.asm"
 .cand SKIP 16
 .good SKIP 16
-.bankmap SKIP 16
-.sum_l SKIP 16
-.sum_h SKIP 16
 .end
-PRINT "LPHLOAD", ~start, "-", ~end
-ASSERT end <= &0D00          \ (&0A00 cassette buffer, &0B00 soft keys, &0C00 user characters: unused here; &0D00 is MMFS)
-SAVE "build/lph/lphload.bin", start, end
+PRINT "LTLOAD", ~start, "-", ~end
+ASSERT end <= &0D00
+SAVE "build/lpt/lpt2load.bin", start, end

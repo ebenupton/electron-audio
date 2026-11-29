@@ -1,116 +1,242 @@
 # electron-audio
 
-Sampled music on an unexpanded-sound Acorn Electron: the theme from *Lost
-Patrol* (a 4-channel Amiga MOD) played through the ULA's single square-wave
-channel.
+Sampled music on an Acorn Electron with no sound hardware added: the theme
+from *Lost Patrol* (a 4-channel Amiga MOD, 175 seconds) mixed as it plays,
+15,625 times a second, and put out through the ULA's single square-wave
+channel at fifteen levels.
+
+It needs an Electron with seven 16K banks of sideways RAM. It was developed
+on an ElkSD128, which has exactly seven free.
+
+| Disc | |
+|---|---|
+| `electron-lost-patrol-lpt3.ssd` | the player |
+| `electron-lost-patrol-lpt3-f1.ssd` | the same, starting one ULA tick later |
+
+Boot with SHIFT+BREAK. The loader lists the RAM banks it found, loads for a
+while, and the screen goes dark: screen memory holds samples, so the palette
+is set to black. BREAK stops it.
+
+There are two discs because the player cannot tell which of two ticks the
+ULA's output is high in (see below). One of them plays the tune; the other
+cuts the tick that is already low, and is silent or nearly so. Which is which depends on nothing the program can read,
+but the start is synchronised to the display, so on a given machine it
+should be the same one every time.
+
+## How the output is driven
 
 The ULA's sound output is a flip-flop that toggles each time a counter runs
-out, and the counter is reloaded from `&FE06` at that moment. The counter
-ticks every 16 µs, so writing `&FE06` once a tick with "the length of the
-next run, less one" plays any 62.5 kHz 1-bit stream exactly. Everything here
-is built on that.
+out. The counter ticks every 16 µs (32 cycles of the 2 MHz clock) and is
+reloaded from `&FE06`. With `&FE06` = 0 the output toggles every tick: a
+31.25 kHz square wave, one tick high and one low, which nobody can hear.
+That is the carrier.
 
-There are three discs, all for an Electron with sideways RAM (developed on an
-ElkSD128, which has seven free 16K banks) and all cycle-exact: code runs from
-sideways RAM at 2 MHz with interrupts off, and every path through it is
-padded so the writes land 32 cycles apart.
+Bits 1 and 2 of `&FE07` select what the counter is for. Mode 01 is sound;
+mode 11 holds the output low and stops the counter. Switching to 11 and back
+(a "trip") therefore cuts a piece out of the output, and a test disc that
+tried every width at every phase against the tick showed exactly what a trip
+does. The tick clock is high from about 7 µs to 15.8 µs into each tick. A
+trip that lies wholly inside that window gains a tick, one that contains all
+of it loses a tick, and anything else simply removes the output for as long
+as it overlaps a high tick, in steps of 1 µs (two cycles).
 
-| Disc | What it plays | How |
-|---|---|---|
-| `electron-lost-patrol-sdm3c.ssd` | 16.3 s of the tune, looping | A stored bit stream, computed offline |
-| `electron-lost-patrol-rt.ssd` | The whole tune (175 s), looping | Decoded as it plays: a 4-channel tracker |
-| `electron-lost-patrol-hybrid.ssd` | The whole tune, looping | The first 10 s stored, the rest decoded |
+So: a trip that starts late in the low tick and ends 0.7 + j µs into the
+high tick, for j = 0 to 14, removes that much of the pulse and nothing else.
+That is fifteen pulse widths, set by where one write lands, and so fifteen
+output levels at up to 31.25 kHz. It is about 6 dB quieter than driving the
+output as a plain one-bit stream.
 
-Boot any of them with SHIFT+BREAK. The screen shows garbage while they play:
-screen memory holds sound data.
+Two things follow from the hardware. The ticks are locked to the video, so a
+player that starts at a fixed time after the display-end interrupt
+(`src/vsync.asm`) meets them at the same phase on every boot. And every
+access to main RAM (`&0000`-`&7FFF`, which includes the stack and zero page)
+or to `&FExx` is slow: it waits for a clock phase and then takes two cycles,
+while sideways RAM is fast. The player runs from sideways RAM with
+interrupts off, uses no stack while it plays, and every path through it is
+counted to the cycle.
 
-## The stored bit stream
+## The frame
 
-`tools/sdmbuild.py` renders the MOD at 62.5 kHz, compresses and limits it,
-and turns it into bits with a noise-shaping modulator weighted by the measured
-response of the Electron's speaker and by the ear (`tools/sdmhq.py`,
-`tools/psy.py`). The player keeps the next eight bits in a register and looks
-the run length up from them each tick. A second holds 7.8 KB, so seven banks
-and main RAM give 16.3 s.
+A frame is 128 cycles: two carrier periods, 64 µs. In it four voices' sample
+pointers are stepped, a byte is fetched for each, they are summed, and the
+first of the two pulses is cut to the level the sum selects. The second
+pulse is left whole.
 
-    python3 tools/sdmbuild.py --mode static --dyn=-20,3,9 --title SDMLP3C --out electron-lost-patrol-sdm3c.ssd
+**A common block and fifteen variants.** The level has to be chosen by where
+a write lands, not by a value, so the frame ends in a jump through a table
+indexed by the sum (`JMP (table + sum)`) to one of fifteen variants, one for
+each level, each with its cut-ending write in a different place. A copy of
+the whole frame for each level cannot work, because all the state (pointers,
+fractions, steps) lives in instruction operands and one copy cannot see what
+another wrote. So the frame is one common block, which owns all the state,
+and fifteen variants that differ only in where the write sits among work
+that has no state of its own. Cycles in the variants turned out to be spare
+and cycles in the common block scarce, so everything stateless was moved
+into the variants.
 
-## The tracker
+The order of the instructions is found by exhaustive search
+(`tools/lp128gen.py`): it places every item of work around the writes, with
+the slow-access rule applied, and reports whether the frame fits 128 cycles.
 
-`tools/lprt.py` is the design and a bit-exact model; `tools/lprtbuild.py`
-generates the 6502.
+**Events are held frames.** A sample pointer is a page and a low byte that
+wraps, and the frame has no cycles to test for the wrap. So every page step
+of every pointer is worked out in advance, by an exact model of the player,
+and compiled with the notes into one stream of records: about 20,000 page
+steps, 69.5 KB in all. The frame counts down in X. When it runs out, the
+next frame is a held frame: it repeats the current level, moves no pointer,
+and obeys one record (a count until the next one, and at most one byte: a
+pointer's page, a step, a volume table and so on). There are 181 held
+frames a second.
 
-- A frame is 8 ticks (256 cycles, 7812 Hz). In it four channels' sample
-  pointers are stepped, a sample is fetched for each from main RAM, scaled
-  through a volume table and summed.
-- The sum goes through a soft-clip table into a table-driven modulator: a
-  64-state machine that picks one of 255 eight-tick bit patterns. The
-  pattern's run lengths come from tables indexed by its code.
-- Seven of the eight ticks have a write. A tick without one only requires that
-  a run starting there is as long as the one before, which costs little and
-  buys the cycles that make an 8-tick frame fit.
-- The song is compiled to an event stream held in the bank. Each event takes
-  one frame in which the pointers stand still.
-- Samples are high-passed at 450 Hz (the speaker gives nothing below) and fill
-  main RAM from `&0400`; the player, its tables and the song fill one bank.
+**The mixer in one bank.** A held frame fetches no samples, so the bank that
+holds the mixer need not be mapped while it runs. The mixer, all its state
+and channel 0's samples live in one bank. The stream lives in five others,
+each of which begins with a copy of the reader and the record handlers at
+the same addresses. A held frame pages to the stream bank, reads a record
+there (the position in the stream is that bank's own state), pages back with
+the count in X and the argument in Y, and applies it. Nothing is copied or
+restored when the stream moves to its next bank, because the mixer never
+moves. The other channels' samples fill main RAM up to `&7FFF`; a seventh
+bank carries the bottom of that memory until the filing system has finished
+with it.
 
-    python3 tools/lprtbuild.py --check
+**Two frames, and drum mode.** Volume costs cycles: a voice with a volume
+table needs four more than one that plays its sample as stored. The ordinary
+frame has four variable-rate voices and tables on two of them. A drum is
+always played at the rate it is stored at, and a voice that only ever steps
+one sample a frame needs a single `INC`; that saving pays for a third table.
+So there is a second frame, drum mode: three variable-rate voices, one
+fixed-rate voice, three tables. Each mode has its own common block and
+variants in the mixer's bank, and the song switches between them, 198 times,
+with ordinary records: drum mode whenever a drum is sounding, the ordinary
+frame when all three of the other channels are playing notes.
 
-`--check` runs the disc in an emulator and compares every `&FE06` write, in
-time and value, with the model.
+**The fifteenth level.** Entering a held frame costs a cycle (a taken
+branch), which at some levels moves that one frame's cut a level up; the
+model knows this and the compiler allows for it. At the deepest level a late
+cut would run past the end of the tick and lose it, so for a while the
+player used fourteen levels. Now the deepest level's variant sits in front
+of its common block and ends with `BNE common`: the taken branch is the
+normal path, and the event is the fall-through, after the write. An event
+can no longer delay that cut, and all fifteen levels are used.
 
-## The hybrid
+## Compromises
 
-The tracker is weakest where the music is thin and quiet, which is the first
-63 rows. `tools/lphybrid.py` stores those as a bit stream in six banks and
-starts the tracker, in a seventh, at row 63. Both write on the same 16 µs
-grid and each hands over to the other between two writes, so the join is
-seamless and the tune loops.
+- The mixer takes the nearest stored sample: no interpolation. This is the
+  limit on quality (see the figures below), not the output stage.
+- Voices are five bits wide, so that twice the sum of four fits the jump
+  table's index.
+- A note on a voice with no volume table plays at the level it is stored at
+  if it is loud enough for that to pass, and is otherwise left out. Channels are allocated
+  to voices note by note to avoid this. Over the whole tune no note is too
+  loud and one is dropped: the third note of a chord during a fade-in, at
+  10.2 s. Letting it join part-way through was tried and, on the real
+  machine, was very noticeable.
+- Two chord passages are written at one volume for a row and then another.
+  For those a second copy of the pad sample, already scaled, is kept in main
+  RAM.
+- The samples are high-passed at 450 Hz: the Electron's speaker gives
+  nothing below that, and the bass took most of the range.
+- One pulse in two is cut, so the swing is half of what the carrier allows
+  and there is a component at 15.6 kHz.
+- The screen is dark while it plays.
 
-    python3 tools/lphybrid.py
-    python3 tools/lphybrid.py --row 52 --nbank 5 --check --secs 250
+Things that were tried and did not work or did not fit: a 160-cycle frame
+(two and a half carrier periods); cutting both pulses of a 128-cycle frame
+with four voices (14 cycles over); three volume tables with four
+variable-rate voices; a voice that only ever plays at the mix rate, with no
+second frame (four notes sound at once in a third of the rows); the NMOS
+6502's undocumented opcodes (none adds to memory); and drums stepping
+255/256 of a sample a frame, which cost 1.8 dB until they were made exact.
 
-The second form is for an emulator with six free banks: a shorter stored
-intro, checked over more than one pass so that both handovers are covered.
+## What has been verified
+
+**In the emulator.** `--check` boots the disc in a headless Electron and
+compares every trip, its time and its width, with the model: 2,735,675
+frames, the whole tune. Every one matches. A shorter build (`--rows 40`) is
+also checked through the end of the tune and into its repeat.
+
+**On the real machine.** An earlier build of this player has been heard on a
+real Electron with an ElkSD128, and plays. The one fault reported was the
+chord note that joined part-way; that was taken out and the pre-scaled copy
+of the pad put in instead. The discs here include that change and have so
+far been verified in the emulator only.
+
+**In the model.** Signal against noise and aliasing over 40 to 70 s of the
+tune, weighted by the speaker's measured response and the ear's: 7.5 dB. On
+the same measure an earlier 256-cycle one-bit tracker scores 5.1 dB, and
+this output stage fed a perfect mix would score 16.0 dB.
 
 ## Building
 
+    python3 tools/lpt3.py                 # electron-lost-patrol-lpt3.ssd
+    python3 tools/lpt3.py --flag 1        # electron-lost-patrol-lpt3-f1.ssd
+    python3 tools/lpt3.py --check         # and run it in the emulator
+    python3 tools/lpt3.py --rows 40 --check
+    python3 tools/lpt3.py --score         # the model's figure
+    python3 tools/lpt3.py --wav           # previews/lost-patrol-lpt3-sim.wav
+
+Both discs rebuild byte for byte. `--rows N` builds the first N rows of the
+song (a quick test: the disc goes to `build/lpt/`). `--check` prints
+`RESULT: every trip matches the model` when it does.
+
 Needs Python 3 with numpy, scipy and numba, and
-[beebasm](https://github.com/stardot/beebasm). Paths are taken from the
-environment, with these defaults:
+[beebasm](https://github.com/stardot/beebasm). `--check` also needs the
+emulator in `clkh/` (see its README: it builds against a fork of Clock
+Signal) and the Electron's MOS, BASIC and a DFS ROM. Paths are taken from the
+environment:
 
 | Variable | Default | What |
 |---|---|---|
 | `BEEBASM` | `~/elite-electron-tools/beebasm` | the assembler |
-| `CLKH` | `~/elite-electron-elksd/6-harness/clkh/build/clkh` | headless Electron emulator, for `--check` only |
-| `ELK_ROMS` | `~/elite-electron-roms` | MOS and BASIC ROMs for the emulator |
+| `CLKH` | `clkh/build/clkh` | the emulator, for `--check` only |
+| `ELK_ROMS` | `~/elite-electron-roms` | ROMs for the emulator |
 
-`tools/sdupdate.py --image X.ssd --slot N` writes a disc into a slot of an
-ElkSD card's `BEEB.MMB`, backing the file up first.
+Two things a build uses are kept in `data/` so that it needs neither a long
+search nor the emulator:
+
+- `data/frames/`: the two frames, as found by the search.
+  `python3 tools/lpframes.py` regenerates them (under a minute) by running
+  `tools/lp128gen.py` with these flags, both with `LP128_XCNT=1 LP128_X0=3
+  LP128_STCELL=1 LP128_PBFREE=1 LP128_SPLITCNT=1 LP128_SPLITPA=1`, and drum
+  mode with `LP128_FIXV=2` as well. The flags are described at the top of
+  `lp128gen.py`.
+- `data/trim/lpt3.json`: the number of NOPs before the first frame that puts
+  the writes at the right phase after the display sync. `--check` measures
+  it and writes `build/lpt3/trim.json`, which is used in preference.
 
 ## Layout
 
+    tools/lpt3.py       the player: generates the 6502, compiles the song,
+                        writes the disc, checks it
+    tools/lpt2.py       the layer below: the mixer in one bank, the records
+    tools/lpt.py        the layer below that: samples, the compiler's model,
+                        the start block, the emulator run, the score
+    tools/lp128gen.py   the frame search
+    tools/lpframes.py   runs it for the two frames
+    tools/lprt.py       reads the song; the reference the score is measured
+                        against
+    tools/lp128.py      the model's output and score
+    tools/lpref.py      a band-limited reference mix
+    tools/weight.py     the speaker-and-ear weighting
     tools/modfile.py    reads the MOD
-    tools/modrender.py  renders it at 62.5 kHz
-    tools/sdmhq.py      modulators and the speaker/ear weighting
-    tools/psy.py        dynamics, and a psychoacoustic variant of the shaping
-    tools/sdmbuild.py   the stored-stream disc
-    tools/sdmcheck.py   checks an emulator log of it
-    tools/lprt.py       the tracker: design and model
-    tools/lprtbuild.py  the tracker disc
-    tools/lphybrid.py   the hybrid disc
     tools/ssd.py        writes DFS disc images
-    src/                the three loaders
-    data/               the measured speaker response
+    src/loader.asm      the loader
+    src/vsync.asm       the display sync
+    data/               the frames and the start-up trim
+    clkh/               the headless emulator's source
     mods/               the tune
 
-## What to expect
+`lpt.py` and `lpt2.py` were earlier versions of the player and still
+describe themselves that way; `lpt3.py` is built on them and is the only
+one that is run.
 
-Measured in the model against the stored stream, over the same 30 seconds:
-the tracker is about 13 dB worse on a speaker-and-ear-weighted measure and
-about 10 dB worse from 300 to 3500 Hz. Three quarters of that is bandwidth: a
-7.8 kHz mix cannot carry the 3.9 to 7 kHz that the stream can, so the tracker
-sounds duller rather than noisier.
+## Earlier experiments
+
+This repository used to hold three earlier players: a stored one-bit stream
+(16 seconds of the tune), a 256-cycle one-bit tracker and a hybrid of the
+two. They are in its history, at commit
+[`852833b`](https://github.com/ebenupton/electron-audio/tree/852833b182915ef844d2add0b3f2e15614a66e11).
 
 ## Credits
 
