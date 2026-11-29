@@ -24,7 +24,18 @@ that runs in the mixer's bank share addresses (two assemblies, IMG = 0 / 1).
 
 The stored bytes (samples, volume tables, level table) are lpopt.py's, from
 data/lpt3-opt.npz, or from the file LPT_OPT names; --plain builds with the
-values computed here instead.
+values computed here instead (at a stored gain of 2).
+
+Pitch.  A held frame moves no sample pointer, so every note would play flat
+by the share of held frames in its life.  Each note's step is raised to make
+up for that: by the factor data/lpt3-pmap.json gives for it (a note is named
+"row,channel"), or by PITCH if it is not there.  pitchmap() measures the
+factors from a pass; with LPT_PMAP=FILE the pass reads FILE and then writes
+its own measurements to it, so a few runs in a row re-tune the tune.
+
+The rest of what is tuned (see the constants below and lpt.py's LOOP and
+RHO): LPT_PITCH, LPT_FADER, LPT_COPYR, LPT_TRIM (data/lpt3-used.json),
+LPT_LOOP, LPT_RHO, LPT_PRE.  The defaults are the shipped disc's.
 """
 import argparse, json, os, re, subprocess, sys
 import numpy as np
@@ -41,7 +52,16 @@ from lpt2 import G, lpt, lprt, Seq, FS, ON, OFF, NL, MAIN0, MAIN1, LOSPLIT, SIL,
 
 T, F = 4, 128
 BV = 1
-SIL = 0x7F00                    # the main-RAM voices' silent page: the last, so that the samples can start below &0400
+DATA = os.path.join(ROOT, "data")
+PITCH = float(os.environ.get("LPT_PITCH", 1.0092))  # held frames move no pointer: every step is raised by this to make up for them...
+PMAPFILE = os.path.join(DATA, "lpt3-pmap.json")     # ...or note by note, from an earlier pass's count of held frames in each note's life
+PMAP = os.environ.get("LPT_PMAP") or PMAPFILE       # (pitchmap()).  A file named by LPT_PMAP is rewritten after each pass, unless LPT_PMAP_KEEP is set.
+SIL = 0x0100                    # the main-RAM voices' silent page: the stack page, filled by the start block (no stack use after it)
+lpt.SILFILL = True
+FADE, FADEP, FADER = [0, 7, 16, 24, 32, 40, 48, 56], 381, float(os.environ.get("LPT_FADER", 0.43749))     # (see makemem: the rate of that copy; 0: none)
+TRIMFILE = os.environ.get("LPT_TRIM") or os.path.join(DATA, "lpt3-used.json")
+TRIM = json.load(open(TRIMFILE)) if os.path.exists(TRIMFILE) else {}     # {sample: the bytes of it the tune ever reads} (LPT_TRIM=none: all of each)
+WRAPS = (3,)                    # samples whose loop need not end on a page: the pointer is set back as it passes the end
 MODES = {"A": dict(frame="frame-x23b.json", tab=(2, 3), fix=None),
          "B": dict(frame="frame-drum.json", tab=(0, 2, 3), fix=2)}
 MANGLE = re.compile(r"\b(common|ctail|jv|f[0-3]|fr[0-3]|st[0-3]|v[0-3]|frc3|stc3|(?:nc|bk)[0-3]_\w+|S_[vxs]\d+|V\d+|HL\d+|VTABL|VTABM|VTAB)\b")
@@ -401,12 +421,18 @@ def assemble(pl, dly):
 
 # ------------------------------------------------------------------ the compiler
 COPYA = 32
-COPYV, COPYR = 48, (110, 243)   # the pad again (attack and one turn of its loop), pre-scaled to volume 48 and stored at
-                                # 110/243 of its rate: a pad note that steps 243/256 through the original steps exactly
-                                # 110/256 through this (see Compiler.choose).  The fastest rate that fits what is free.
+COPYV, COPYR = 48, (float(os.environ.get("LPT_COPYR", 0.45439)), 1.0)
+                                # the pad again (attack and one turn of its loop), pre-scaled to volume 48 and stored at
+                                # about 0.454 of its rate: the rate at which the notes that use it (see Compiler.choose),
+                                # corrected for their held frames, step nearest to whole numbers.
 
 
 class Compiler(lpt2.Compiler):
+    def __init__(self, *a, **k):
+        self.pseg, self.plife, self.hfr = {}, {}, []
+        self.pmap = json.load(open(PMAP)) if os.path.exists(PMAP) else {}
+        super().__init__(*a, **k)
+
     def rlen(self, kind):
         return lpt2.Compiler.rlen(self, kind[1:])
 
@@ -429,12 +455,31 @@ class Compiler(lpt2.Compiler):
         sm = sg["smp"][3]
         a, (ls, ll) = sm["addr"] - lprt.Cfg.main0, sm["loop"]
         q = lm.astype(float) - 64.0
-        y = signal.resample_poly(np.concatenate([q[a:a + ls]] + [q[a + ls:a + ls + ll]] * 3), COPYR[0], COPYR[1])
-        rate = COPYR[0] / COPYR[1]
-        assert abs(ll * rate - round(ll * rate)) < 0.01
+        import math
+        lc = int(round(ll * COPYR[0] / COPYR[1]))               # the copy's loop: a whole number of bytes
+        g_ = math.gcd(lc, ll)
+        y = signal.resample_poly(np.concatenate([q[a:a + ls]] + [q[a + ls:a + ls + ll]] * 3), lc // g_, ll // g_)
+        rate = lc / ll
         pre = int(round(lpt.RF * 243 * rate / 256))             # the first row, at the pitch the copy is for
         n = pre + int(round(ll * rate))
         copy = lpt.scale(64.0 + y[:pre], COPYA, COPYA).tobytes() + lpt.scale(64.0 + y[pre:n], COPYV, COPYV).tobytes()
+        # ---- the fade-in chord's third note (FADE: its volumes row by row, then held): from its second row on, the
+        # fade baked in, then a turn of the loop at the last volume.  It starts a row late, where the fade leaves silence.
+        copyb = b""
+        if FADER:
+            exb = lprt.PAULA / FADEP * sm["ratio"] / sg["FM"]          # stored bytes of the pad a frame, for that note
+            ok_ = [k * lpt.RF * exb for k in range(len(FADE) + 1)]
+            src = np.concatenate([q[a:a + ls]] + [q[a + ls:a + ls + ll]] * 4)
+            lcb = int(round(ll * FADER))
+            g_ = math.gcd(lcb, ll)
+            o1 = int(round(ok_[1]))
+            yb = signal.resample_poly(src[o1:int(ok_[len(FADE)]) + 2 * ll], lcb // g_, ll // g_)
+            rb = lcb / ll
+            cut = [int(round((ok_[k] - o1) * rb)) for k in range(1, len(FADE) + 1)]
+            for k in range(1, len(FADE)):
+                copyb += lpt.scale(64.0 + yb[cut[k - 1]:cut[k]], FADE[k], FADE[k]).tobytes()
+            copyb += lpt.scale(64.0 + yb[cut[-1]:cut[-1] + lcb], FADE[-1], FADE[-1]).tobytes()
+            self.copyb = dict(n=len(copyb), ls=cut[-1], loop=None, nat=FADE[-1], wrap=True, rate=rb, src0=o1 << 8)
         # ---- the layout
         lpt.startblock(0)
         g0 = lpt.PARK0 + lpt.SBLEN
@@ -443,38 +488,44 @@ class Compiler(lpt2.Compiler):
             sm = sg["smp"][s_]
             a = sm["addr"] - lprt.Cfg.main0
             nat = NATIVE.get(s_, 64)
-            n_ = sm["loop"][0] + sm["loop"][1] if sm["loop"] else sm["n"]
+            n_ = sm["loop"][0] + sm["loop"][1] if sm["loop"] else min(sm["n"], TRIM.get(str(s_), 1 << 20))
             data[s_], meta[s_] = lpt.scale(lm[a:a + n_], nat, nat).tobytes(), dict(n=n_, loop=sm["loop"], nat=nat)
         best = None
         for perm in itertools.permutations(data):
-            ad, pos = g0 + len(copy), {}
+            ad, pos = g0 + len(copy) + len(copyb), {}
             for s_ in perm:
-                if meta[s_]["loop"]:
+                if meta[s_]["loop"] and s_ not in WRAPS:
                     ad += -(ad + meta[s_]["loop"][0]) & 255
                 pos[s_] = ad
                 ad += len(data[s_])
             if best is None or ad < best[0]:
                 best = (ad, pos)
         end, pos = best
-        assert end <= SIL, "main RAM: the samples end at &%04X, the silent page is at &%04X" % (end, SIL)
+        assert end <= MAIN1, "main RAM: the samples end at &%04X" % end
         img = bytearray([32] * (MAIN1 - g0))
         img[0:len(copy)] = copy
+        img[len(copy):len(copy) + len(copyb)] = copyb
+        if FADER:
+            self.copyb["base"] = g0 + len(copy)
         info = {}
         for s_, ad in pos.items():
             img[ad - g0:ad - g0 + len(data[s_])] = data[s_]
             info[s_] = dict(base=ad, **meta[s_])
+            if s_ in WRAPS and meta[s_]["loop"]:
+                info[s_].update(wrap=True, ls=meta[s_]["loop"][0])
         self.copy = dict(base=g0, n=n, ls=pre, loop=None, nat=COPYV, wrap=True, rate=rate)
         self.gap = bytes(img[:MAIN0 - g0])
-        self.free_main = SIL - end
+        self.free_main = MAIN1 - end
         return bytes(img[MAIN0 - g0:]), info, end - g0 + 256
 
     def sinfo(self, nt):
-        return self.copy if nt.get("copy") else lpt2.Compiler.sinfo(self, nt)
+        return self.copyb if nt.get("copy") == "B" else self.copy if nt.get("copy") else lpt2.Compiler.sinfo(self, nt)
 
     def thr(self, v):
         nt = self.note_of(v)
-        if nt.get("copy"):                      # a loop that does not end on a page: the pointer is set back as it passes the end
-            E = self.copy["base"] + self.copy["n"]
+        si = self.sinfo(nt)
+        if si.get("wrap"):                      # a loop that does not end on a page: the pointer is set back as it passes the end
+            E = si["base"] + si["n"]
             if self.V[v]["hi"] >= E >> 8:
                 return (E & 255) << 8, ("WRAP", E)
             return 65536, ("PAGE",)
@@ -485,7 +536,8 @@ class Compiler(lpt2.Compiler):
         if a[0] != "WRAP":
             return lpt2.Compiler.act(self, v)
         V = self.V[v]
-        new = self.copy["base"] + self.copy["ls"] + ((V["hi"] << 8 | V["lo"]) - a[1])
+        si = self.sinfo(self.note_of(v))
+        new = si["base"] + si["ls"] + ((V["hi"] << 8 | V["lo"]) - a[1])
         if V["lo"] != new & 255:
             self.emit("LO%d" % v, new & 255)
             V["lo"] = new & 255
@@ -508,6 +560,7 @@ class Compiler(lpt2.Compiler):
         self.SILB = self.sym["SMPB"]
         self.M[self.SILB:self.SILB + len(self.bmem)] = np.frombuffer(bytes(self.bmem), np.uint8)
         self.M[MAIN0 - len(self.gap):MAIN0] = np.frombuffer(self.gap, np.uint8)
+        self.M[SIL:SIL + 256] = 32
         for m in MODES:
             self.Vm[m][BV]["hi"] = self.SILB >> 8
             if pl.modes[m].fix is not None:
@@ -519,6 +572,7 @@ class Compiler(lpt2.Compiler):
             assert len(z["M"]) == 65536
             keep = self.M.copy()
             self.M[:] = z["M"]
+            self.M[SIL:SIL + 256] = 32
             fixed = np.ones(65536, bool)
             for si in list(self.info.values()) + list(self.binfo.values()) + [self.copy]:
                 fixed[si["base"]:si["base"] + si["n"]] = False
@@ -602,6 +656,8 @@ class Compiler(lpt2.Compiler):
             V["hi"] = hi
         V.update(ch=nt["c"], pend=False, pre=False)
         nt["voice"] = v
+        self.pclose(v)
+        self.pseg[v] = (nt, self.f)
         if v == md.fix:
             assert nt["step"] == 256
         else:
@@ -647,15 +703,18 @@ class Compiler(lpt2.Compiler):
                 self.start(self.free(plain), ot, V["lo"], V["hi"])
                 self.stats["moved"] = self.stats.get("moved", 0) + 1
                 return o[0]
-            st = nt["step"] * self.copy["rate"]
-            if nt["s"] == 3 and nt.get("life", [0])[-1] == COPYV and nt["life"][0] == COPYA and self.free(plain) is not None and abs(st - round(st)) < 0.02:
+            if nt["s"] == 3 and nt.get("life", [0])[-1] == COPYV and nt["life"][0] == COPYA and self.free(plain) is not None:
                 # the third note of a pad chord that settles at volume 48: the pre-scaled copy of the loop, on the plain voice
-                nt.update(copy=True, step=int(round(st)), needs=False)
+                nt.update(copy=True, step=int(round(nt["ex"] * self.copy["rate"] * nt["corr"])), needs=False)
+                nt["ex"] *= self.copy["rate"]
                 self.stats["copy"] = self.stats.get("copy", 0) + 1
                 return self.free(plain)
             if v >= nt["thr"] and self.free(plain) is not None:
                 self.stats["loud"] = self.stats.get("loud", 0) + 1
                 return self.free(plain)
+            if FADER and nt["s"] == 3 and nt["life"][:len(FADE)] == FADE and abs(nt["ex"] / (lprt.PAULA / FADEP * self.sg["smp"][3]["ratio"] / self.sg["FM"] * 256) - 1) < 1e-6:
+                nt["defer"] = True                  # (row(): it starts on the fade's copy when its volume first rises)
+                return None
             self.stats["muted"] = self.stats.get("muted", 0) + 1
             return None
         if drum:
@@ -671,6 +730,64 @@ class Compiler(lpt2.Compiler):
             return w if w is not None else self.free(main)
         w = self.free(plain, prev)
         return w if w is not None else self.free(tabv, prev)
+
+    # ---- pitch: the held frames in each note's life
+    # A lone held frame (a page step, a volume change) comes every few ms and lowers the pitch of everything sounding.
+    # A RUN of them (a row's note starts) is a stall of a millisecond or two: a jump in phase, not a change of pitch,
+    # so only runs shorter than BURST count towards a note's pitch.
+    BURST = 4
+
+    def held(self):
+        self.hfr.append(self.f)
+        super().held()
+
+    def pclose(self, v):
+        if v in self.pseg:
+            nt, f0 = self.pseg.pop(v)
+            self.plife.setdefault(nt["key"], [[], nt])[0].append((f0, self.f))
+
+    def silence(self, v):
+        self.pclose(v)
+        super().silence(v)
+
+    def pitchmap(self):
+        """{note: the factor its step wants}, and the pitch errors of this pass (cents, weighted by length x volume)."""
+        for v in list(self.pseg):
+            self.pclose(v)
+        hf = np.array(self.hfr, np.int64)
+        brk = np.flatnonzero(np.diff(hf) != 1) + 1
+        runs = np.split(hf, brk)
+        lone = np.zeros(self.f + 2)
+        for r in runs:
+            if len(r) < self.BURST:
+                lone[r] = 1
+        self.lone = lone
+        cl = np.concatenate([[0], np.cumsum(lone)])
+        out, c, w, self.perr = {}, [], [], []
+        for (r, ch), (segs, nt) in self.plife.items():
+            n = sum(b - a for a, b in segs)
+            h = sum(cl[b] - cl[a] for a, b in segs)
+            if n < 100:
+                continue
+            out["%d,%d" % (r, ch)] = 1.0 / (1.0 - h / n)
+            st = 256 if nt["step"] >= 256 else nt["step"]
+            e = 1200 * np.log2(st * (1 - h / n) / nt["ex"])
+            c.append(e)
+            w.append(n * max(nt["life"]) * (nt["s"] not in DRUMS))
+            self.perr.append((r, ch, nt["s"], st, nt["ex"], h / n, n, max(nt["life"]), e, segs[0][0]))
+        c, w = np.array(c), np.array(w, float)
+        o = np.argsort(c)
+        cw = np.cumsum(w[o]) / w.sum()
+        q = lambda p: c[o][min(np.searchsorted(cw, p), len(c) - 1)]
+        per = {}
+        for p in self.perr:
+            if p[2] not in DRUMS and p[6] * p[7] > 0:
+                per.setdefault(p[2], []).append((p[8], p[6] * p[7]))
+        self.pline2 = "   by sample (rms, share of note time): " + ", ".join("%d: %.1f (%.0f%%)" % (
+            k, np.sqrt(np.average([x[0] ** 2 for x in v], weights=[x[1] for x in v])), 100 * sum(x[1] for x in v) / w.sum()) for k, v in sorted(per.items()))
+        return out, "tonal notes' pitch between stalls, cents: mean %+.1f, rms %.1f, 5%% %+.1f, 95%% %+.1f, worst %+.1f; lone held frames %.2f%%, in stalls %.2f%%" % (
+            np.average(c, weights=w), np.sqrt(np.average(c ** 2, weights=w)), q(0.05), q(0.95), c[w > 0][np.argmax(np.abs(c[w > 0]))],
+            100 * lone.sum() / self.f, 100 * (len(hf) - lone.sum()) / self.f)
 
     def switch(self, m):
         """To mode m: its JV record first (the held frames are then its own), then the sounding notes onto its voices."""
@@ -705,6 +822,13 @@ class Compiler(lpt2.Compiler):
                     self.drop(c)
                 elif nt["voice"] is not None and nt["voice"] in self.md.tab:
                     self.voltab(nt)
+                elif nt["voice"] is None and nt.get("defer") and self.free([q for q in range(4) if q != BV and q != self.md.fix and q not in self.md.tab]) is not None:
+                    nt.pop("defer")
+                    w = self.free([q for q in range(4) if q != BV and q != self.md.fix and q not in self.md.tab])
+                    nt.update(copy="B", step=int(round(nt["ex"] * self.copyb["rate"] * nt["corr"])), needs=False)
+                    nt["ex"] *= self.copyb["rate"]
+                    self.start(w, nt, self.copyb["base"] & 255, self.copyb["base"] >> 8)
+                    self.stats["fade"] = self.stats.get("fade", 0) + 1
                 elif nt["voice"] is None and v >= LATE:
                     # a note that had no table when it began joins at its stored volume once its fade is near it
                     md = self.md
@@ -715,6 +839,12 @@ class Compiler(lpt2.Compiler):
                         self.stats["late"] = self.stats.get("late", 0) + 1
             elif n < 0:
                 self.drop(c)
+            elif max(self.life[(r, c)]) == 0:
+                # a note that is silent for its whole life (the tune uses these to cut a channel): it only ends what was there
+                if nt is not None:
+                    self.drop(c)
+                self.ch[c] = None
+                self.stats["silent"] = self.stats.get("silent", 0) + 1
             else:
                 prev[c] = nt["voice"] if nt else None
                 self.drop(c, quiet=True)
@@ -737,7 +867,13 @@ class Compiler(lpt2.Compiler):
             nat = NATIVE.get(s, 64)
             life = self.life[(r, c)]
             nt = dict(c=c, s=s, n=n, nat=nat, vix=self.vix[v], step=lprt.step16(self.sg, self.C, s, p), voice=None, off=0,
-                      needs=any(x != nat for x in life if x > 0), thr=Opt.mute_drum if s in DRUMS else Opt.mute_tonal, life=life)
+                      needs=any(x != nat for x in life if x > 0) or life[0] == 0, thr=Opt.mute_drum if s in DRUMS else Opt.mute_tonal, life=life)
+            nt["step0"] = nt["step"]
+            nt["key"] = (r, c)
+            nt["ex"] = lprt.PAULA / p * self.sg["smp"][s]["ratio"] / self.sg["FM"] * 256
+            nt["corr"] = self.pmap.get("%d,%d" % (r, c), PITCH)
+            if nt["step"] < 256 and nt["corr"] != 1.0:
+                nt["step"] = min(255, int(round(nt["ex"] * nt["corr"])))
             self.ch[c] = nt
             n0 = (self.stats.get("loud", 0), self.stats.get("muted", 0))
             w = self.choose(nt, v, prev.get(c))
@@ -806,6 +942,8 @@ def main():
     a = ap.parse_args()
     global OPT, LOG
     OPT = None if a.plain else os.environ.get("LPT_OPT") or (OPTFILE if os.path.exists(OPTFILE) else None)
+    if a.plain and not os.environ.get("LPT_PRE"):
+        lpt.Opt.pre = 2.0                   # (the computed samples at gain 2: at 3, without the optimiser, they clip too much)
     LOG = bool(os.environ.get("LPT_LOG"))
     print("stored bytes: %s" % ("optimised (%s)" % os.path.relpath(OPT, ROOT) if OPT else "as computed"))
     os.makedirs(OUT, exist_ok=True)
@@ -816,6 +954,11 @@ def main():
     print("mixer's bank code and tables %d bytes; in every bank %d; held frames enter at %d with %d cycles spare; levels that play one up when a service starts: %s" % (
         len(code[1]), sym["STRM0S"] - 0x8000, pl.TH, pl.spare, {m: sorted(md.slip) for m, md in pl.modes.items()}))
     cp = Compiler(pl, sym, a.rows or None)
+    pm, line = cp.pitchmap()
+    print(line)
+    print(cp.pline2)
+    if os.environ.get("LPT_PMAP") and not os.environ.get("LPT_PMAP_KEEP"):
+        json.dump(pm, open(PMAP, "w"))
     nb = sum(sum(len(p) for p in b) for b in cp.banks)
     held = len(cp.recs)
     secs = cp.nf * F / 2e6

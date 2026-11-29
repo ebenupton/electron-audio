@@ -14,11 +14,15 @@ exact model of the player.
   lpopt.py run [--sweeps N]    optimise from --start FILE, or build/lpopt/cur.npz, or the log's values; writes cur.npz as it goes
       --temp T                 simulated annealing from temperature T down to 0 over the sweeps (0: descent only)
       --tabs K, --lt K         the volume tables (the level table) every K sweeps
-  lpopt.py score [FILE]        lpref's score of FILE's levels over several windows (no FILE: the log's, the plain build)
+  lpopt.py score [FILE]        lpref's score of FILE's levels over several windows (no FILE: the log's, the computed values at gain 3)
   lpopt.py ship [FILE]         FILE (default cur.npz) stripped to what the build needs: data/lpt3-opt.npz
 
 lpt3.py builds from data/lpt3-opt.npz unless it is given --plain; to build
 from another result, LPT_OPT=build/lpopt/cur.npz python3 tools/lpt3.py --check
+
+The bytes chosen are those of the samples and of the pad's pre-scaled copy.
+The pad's second copy (the one with the fade-in baked in) is not among them:
+it keeps the values lpt3 computes.
 """
 import argparse, os, sys, time
 import numpy as np
@@ -26,7 +30,7 @@ from numba import njit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
-OUT = os.path.join(ROOT, "build", "lpopt")
+OUT = os.environ.get("LPOPT_OUT") or os.path.join(ROOT, "build", "lpopt")      # (LPOPT_OUT: another folder for the log and the results)
 sys.path.insert(0, HERE)
 FS, T, NL = 62500.0, 4, 15
 R = 20                                  # the weighting filter is 2R + 1 taps at the frame rate
@@ -35,7 +39,7 @@ NAME = "cur"
 
 
 def compiled(log, pre=None):
-    """lpt3's compiler run on the whole song with the values it computes (no optimised file)."""
+    """lpt3's compiler run on the whole song with the values it computes (no optimised file), at lpt.py's stored gain (3) or pre."""
     import lpt3, lpt
     lpt3.OPT, lpt3.LOG = None, log
     if pre:

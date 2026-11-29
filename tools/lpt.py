@@ -72,7 +72,18 @@ class Opt:
     drum = 0.7                  # drums' stored samples a frame
     mute_tonal = 40             # a note that cannot have the table: played as stored if its loudest volume is at least this, else not at all
     mute_drum = 20
-    pre = 2.0                   # the stored samples' gain (each voice clips at 1 / pre of full scale; the level table allows for it)
+    pre = float(os.environ.get("LPT_PRE", 3.0))         # the stored samples' gain (each voice clips at 1 / pre of full scale; the level table
+                                                        # allows for it).  lpt3.py --plain uses 2.
+
+
+def pairs(name, default, conv):
+    """{sample: value} from the environment ("3:6508,6:1.03"), or the default."""
+    e = os.environ.get(name)
+    return {int(k): conv(v) for k, v in (x.split(":") for x in e.split(","))} if e else dict(default)
+
+
+LOOP = pairs("LPT_LOOP", {3: 6508}, int)                    # stored loop lengths (even), for samples the player wraps itself
+RHO = pairs("LPT_RHO", {1: 0.9815, 6: 1.0315}, float)       # stored rates of the tonal samples, chosen so that their notes fall near whole steps
 
 
 # ------------------------------------------------------------------ the song and the samples
@@ -80,6 +91,11 @@ def cfg():
     class C(lprt.Cfg):
         pass
     C.T, C.drum, C.aa, C.leak, C.gain, C.KV = T, Opt.drum, 0.0, False, lprt.Cfg.gain / KV, KV
+    if LOOP:
+        C.looplen = dict(LOOP)
+    if RHO:
+        C.rho = dict(lprt.Cfg.rho)
+        C.rho.update(RHO)
     return C
 
 
@@ -412,6 +428,9 @@ def assemble(pl, dly):
 PARK0 = 0x0200                  # the start block (two pages), then main RAM from MAIN0, are parked in the last bank
 
 
+SILFILL = False                 # the stack page as the main-RAM voices' silent page (nothing uses the stack once the player runs)
+
+
 def startblock(flag, org=None):
     """Main RAM &0200-&03FF: the last thing run before the player (the display sync, src/vsync.asm),
     entered at &0200 with the first bank's number in &7F."""
@@ -421,7 +440,8 @@ def startblock(flag, org=None):
     org = PARK0 if org is None else org
     for pad in range(0, 200, 4):
         src = ("ULA_ST = &FE00 : ULA_PG = &FE05 : ROMSEL = &F4 : vclr = &7D : VLONG = 39944\nORG &%04X\n.go2\n" % org
-               + "    LDA #%d : STA &7E\n    JSR vsync\n    LDA #12 : STA ULA_PG : LDA &7F : STA ULA_PG\n    JMP &8000\n" % flag
+               + "    LDA #%d : STA &7E\n    JSR vsync\n%s    LDA #12 : STA ULA_PG : LDA &7F : STA ULA_PG\n    JMP &8000\n" % (
+                   flag, "    LDX #0 : LDA #32\n.silf\n    STA &0100, X : INX : BNE silf\n" if SILFILL else "")
                + re.sub(r"SKIP \d+\n\.vsync", "SKIP %d\n.vsync" % pad, v) + ".vend\nASSERT vend <= go2 + 512\nSAVE \"build/lpt/start.bin\", go2, vend\n")
         open(os.path.join(OUT, "start.asm"), "w").write(src)
         r = subprocess.run([BEEBASM, "-i", "build/lpt/start.asm"], cwd=ROOT, capture_output=True, text=True)
@@ -789,7 +809,10 @@ class Compiler:
             if nt is not None:
                 c = nt["c"]
                 si = self.sinfo(nt)
-                self.plog[f:f + N, c] = ((self.sg["smp"][nt["s"]]["addr"] + a - si["base"]) << 8) | (acc & 255)
+                if si.get("rate"):               # a resampled copy: where the original sample is
+                    self.plog[f:f + N, c] = (self.sg["smp"][nt["s"]]["addr"] << 8) + si.get("src0", 0) + ((((a - si["base"]) << 8) | (acc & 255)) / si["rate"]).astype(np.int64)
+                else:
+                    self.plog[f:f + N, c] = ((self.sg["smp"][nt["s"]]["addr"] + a - si["base"]) << 8) | (acc & 255)
                 self.meta[f:f + N, c, 0] = nt["n"]
                 self.meta[f:f + N, c, 1] = nt["vix"]
             end = p + V["st"] * N

@@ -143,13 +143,14 @@ def song(cfg=Cfg, path=MOD):
         if loop:
             ls, ll = loop
             pages = max(1, round(ll * rho / 256))
-            rho = pages * 256 / ll
+            LL = getattr(cfg, "looplen", {}).get(s, pages * 256)      # (a loop of any even length: the player sets the pointer back)
+            rho = LL / ll
             un = np.concatenate([d[:ls]] + [d[ls:ls + ll]] * 4)
             y, rho2 = resample(un, rho)
             assert abs(rho2 - rho) < 1e-9, (rho, rho2)
             ls2 = int(round(ls * rho))
-            y = y[:ls2 + pages * 256 + int(cfg.tail * maxstep[s] * rho) + 8]
-            info = {"loop": (ls2, pages * 256), "oloop": (ls, ll)}
+            y = y[:ls2 + LL + int(cfg.tail * maxstep[s] * rho) + 8]
+            info = {"loop": (ls2, LL), "oloop": (ls, ll)}
         else:
             y, rho = resample(d, rho)
             y = y[:int(min(len(d), need[s] + 8) * rho) + 1]
