@@ -36,10 +36,8 @@ but the start is synchronised to the display, so on a given machine it
 should be the same one every time.
 
 
-An illustrated account of how it works, with a figure of the cut that can be
-adjusted, is at
-<https://claude.ai/artifact/BcDUsLaQSJCHh5Whwj2mnV>. The same description
-follows.
+The same description as an illustrated page, with a slider that moves the
+cut, is in [`docs/index.html`](docs/index.html) (open it in a browser).
 
 ## The output stage: a carrier with one cut in each period
 
@@ -54,6 +52,8 @@ trip in each carrier period. It starts late in the low tick, where it removes
 nothing, and ends 0.7 + j µs into the high tick, with j from 0 to 14. What is
 left of the pulse is the output sample: fifteen levels, 1 µs (two processor
 cycles) apart.
+
+![One carrier period: the trip starts late in the low tick and ends part-way into the high tick, cutting the head off the output pulse](docs/cut.svg)
 
 A trip is only safe at the right phase. The ULA's internal tick clock is high
 from about 7 to 15.8 µs into each tick, and a trip must cover one end of that
@@ -74,6 +74,8 @@ A frame is one common block followed by one of fifteen variants, reached
 through a jump table indexed by the sum. The variants do the same work in the
 same time and differ only in where the write that ends the trip sits. The
 jump table is therefore the map from sum to output level.
+
+![The 128-cycle frame: a common block, then one of fifteen variants in which the write that ends the trip sits at one of fifteen positions](docs/frame.svg)
 
 - **State lives in operands.** A voice's pointer is the address field of the
   instruction that fetches its sample. Its fractional position and its step
@@ -512,8 +514,7 @@ It began as an attempt to port that player to the Electron. Taken from him:
 Not taken: his code, and his two central techniques. He builds 147 output
 levels from the three SN76489 tone channels and holds two channels' sample
 positions in VIA timers. The Electron has neither chip, so the output stage
-here (run lengths written to the ULA once a tick) and the modulators in front
-of it are new. His Lost Patrol disc was disassembled late on to see how it
+here (a steady carrier with one cut in each period) is new. His Lost Patrol disc was disassembled late on to see how it
 prepares the samples. It keeps all four channels and every note, resamples the
 one sample that plays faster than his mix rate, and stores the looped pad as
 its loop alone at three quarters level. This player already resampled its

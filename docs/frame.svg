@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="190" viewBox="0 0 760 190" role="img" aria-label="The 128-cycle frame: a common block from cycle 66 to 158 which fetches and sums the samples, steps three pointers and begins the trip, then one of fifteen variants from 158 to 194 which finishes the work and ends the trip at one of fifteen positions two cycles apart."><style>
+svg{color:#13201b;--accent:#1c7a4c;--signal:#b35f18;--muted:#56665f;background:#e6ece8}
+@media (prefers-color-scheme: dark){svg{color:#e3ebe7;--accent:#62d199;--signal:#f0a460;--muted:#93a39b;background:#16201c}}
+text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px;fill:currentColor}
+.m{font-family:ui-monospace,Menlo,Consolas,monospace}.s{font-size:11px}
+.fa{fill:var(--accent)}.fs{fill:var(--signal)}.fi{fill:currentColor}
+.sa{stroke:var(--accent)}.ss{stroke:var(--signal)}.si{stroke:currentColor}
+.ta{fill:var(--accent)!important}.ts{fill:var(--signal)!important}.tm{fill:var(--muted)!important}
+</style>
+        <rect x="40" y="56" width="191" height="46" class="fi" opacity=".8"/>
+        <rect x="231" y="56" width="239" height="46" class="fi" opacity=".55"/>
+        <rect x="470" y="56" width="59" height="46" class="fi" opacity=".36"/>
+        <rect x="529" y="56" width="191" height="46" class="fa" opacity=".35"/>
+        <rect x="529" y="56" width="191" height="46" fill="none" class="sa" stroke-width="1.6"/>
+        <line x1="489" y1="44" x2="489" y2="114" class="ss" stroke-width="2.4"/>
+        <g class="ss" stroke-width="1.6">
+          <line x1="550" y1="60" x2="550" y2="98"/><line x1="560.6" y1="60" x2="560.6" y2="98"/><line x1="571.3" y1="60" x2="571.3" y2="98"/><line x1="581.9" y1="60" x2="581.9" y2="98"/><line x1="592.5" y1="60" x2="592.5" y2="98"/><line x1="603.1" y1="60" x2="603.1" y2="98"/><line x1="613.8" y1="60" x2="613.8" y2="98"/><line x1="624.4" y1="60" x2="624.4" y2="98"/><line x1="635" y1="60" x2="635" y2="98"/><line x1="645.6" y1="60" x2="645.6" y2="98"/><line x1="656.3" y1="60" x2="656.3" y2="98"/><line x1="666.9" y1="60" x2="666.9" y2="98"/><line x1="677.5" y1="60" x2="677.5" y2="98"/><line x1="688.1" y1="60" x2="688.1" y2="98"/><line x1="698.8" y1="60" x2="698.8" y2="98"/>
+        </g>
+        <text x="40" y="24">common block, one copy</text>
+        <text x="529" y="24" class="ta">variant, one of 15</text>
+        <text x="46" y="44" class="s">fetch and sum four samples</text>
+        <text x="237" y="44" class="s">step three pointers</text>
+        <text x="489" y="36" text-anchor="middle" class="s ts">trip begins</text>
+        <text x="624" y="44" text-anchor="middle" class="s ts">trip ends at one of these</text>
+        <text x="40" y="122" class="m">66</text>
+        <text x="529" y="122" class="m" text-anchor="middle">158</text>
+        <text x="720" y="122" class="m" text-anchor="end">194</text>
+        <text x="476" y="140" class="s">jump through</text><text x="476" y="154" class="s">table + sum</text>
+        <path d="M720 108 C720 176 40 176 40 108" fill="none" class="si" stroke-width="1.2" marker-end="url(#af)"/>
+        <defs><marker id="af" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="fi"/></marker></defs>
+        <text x="380" y="184" text-anchor="middle" class="s">every variant jumps back to the common block</text>
+      </svg>

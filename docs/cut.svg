@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="232" viewBox="0 0 760 232" role="img" aria-label="One 32 microsecond carrier period. The trip starts late in the low tick and ends between 0.7 and 14.7 microseconds into the high tick, cutting the head off the output pulse."><style>
+svg{color:#13201b;--accent:#1c7a4c;--signal:#b35f18;--muted:#56665f;background:#e6ece8}
+@media (prefers-color-scheme: dark){svg{color:#e3ebe7;--accent:#62d199;--signal:#f0a460;--muted:#93a39b;background:#16201c}}
+text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px;fill:currentColor}
+.m{font-family:ui-monospace,Menlo,Consolas,monospace}.s{font-size:11px}
+.fa{fill:var(--accent)}.fs{fill:var(--signal)}.fi{fill:currentColor}
+.sa{stroke:var(--accent)}.ss{stroke:var(--signal)}.si{stroke:currentColor}
+.ta{fill:var(--accent)!important}.ts{fill:var(--signal)!important}.tm{fill:var(--muted)!important}
+</style>
+        <g class="si" fill="none" stroke-width="1">
+          <line x1="80" y1="20" x2="80" y2="214" stroke-dasharray="2 4"/>
+          <line x1="396" y1="20" x2="396" y2="214" stroke-dasharray="2 4"/>
+          <line x1="716" y1="20" x2="716" y2="214" stroke-dasharray="2 4"/>
+        </g>
+        <text x="238" y="14" text-anchor="middle" class="s">low tick</text>
+        <text x="556" y="14" text-anchor="middle" class="s">high tick</text>
+        <text x="72" y="56" text-anchor="end" class="s">tick clock</text>
+        <polyline class="si" fill="none" stroke-width="1.4" opacity=".6" points="80,66 220,66 220,40 396,40 396,66 540,66 540,40 716,40 716,66 730,66"/>
+        <text x="72" y="104" text-anchor="end" class="s">uncut carrier</text>
+        <polyline class="si" fill="none" stroke-width="1.8" points="80,114 396,114 396,88 716,88 716,114 730,114"/>
+        <text x="72" y="150" text-anchor="end" class="s">trip</text>
+        <rect id="trip" x="310" y="138" width="220" height="16" class="fs"/>
+        <text x="72" y="198" text-anchor="end" class="s">output</text>
+        <rect id="gone" x="396" y="182" width="134" height="26" class="fs" opacity=".22"/>
+        <rect id="left" x="530" y="182" width="186" height="26" class="fa"/>
+        <polyline class="si" fill="none" stroke-width="1" points="80,208 730,208"/>
+      <text x="80" y="228" class="m s">j = 6 of 0 to 14: 6.7 µs cut, 9.3 µs of pulse left. The trip&#8217;s end moves in 1 µs steps.</text></svg>
