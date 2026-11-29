@@ -93,6 +93,160 @@ jump table is therefore the map from sum to output level.
   sample, which needs only an `INC`, and spends the saving on a third table.
   The player switches frames whenever a drum sounds.
 
+### The ordinary frame in full
+
+The common block and the variant for level 7, as generated. The left column is
+the cycle at which each instruction starts, on the generator's count; the
+right is what it costs where it falls. A fetch from main RAM costs 5 or 6
+where the same fetch from sideways RAM costs 4.
+
+```
+.commonA
+   66  .f0A  LDA &0100         5  ; voice 0: main RAM, as stored
+   71  .f1A  ADC SMPB          4  ; voice 1: the mixer's own bank, a fast fetch
+   75  .f2A  LDY &0100         6  ; voice 2: its byte indexes a table (waits a cycle)
+   81  .v2A  ADC VOL, Y        4
+   85  .f3A  LDY &0100         6  ; voice 3: likewise (waits a cycle)
+   91  .v3A  ADC VOL, Y        4
+   95        LDY #OFF          2
+   97        STA jvA + 1       4  ; the sum picks this frame's variant
+101  .fr0A LDA #0            2  ; voice 0: fraction (operand)
+103  .st0A ADC #127          2  ; plus step (operand)
+105        BCC nc0_cA        2  ; no carry: a stub does SEC : JMP back, also 8
+107        INC f0A + 1       6  ; carry: next sample
+113        STA fr0A + 1      4
+117  .fr1A LDA #0            2  ; voice 1
+119  .st1A ADC #127          2
+121        BCC nc1_cA        2
+123        INC f1A + 1       6
+129        STA fr1A + 1      4
+133  .fr2A LDA #0            2  ; voice 2: its store is left to the variant
+135  .st2A ADC #127          2
+137        BCC nc2_cA        2
+139        INC f2A + 1       6
+145  .ctailA
+             STY ULA_MC        6  ; the trip begins (waits a cycle)
+151        LDY #ON           2
+153  .jvA  JMP (VTABA + sum) 5
+
+.V7A                              ; level 7 of 0 to 14
+158        STA fr2A + 1      4  ; voice 2's fraction, carried here in A
+162        LDA frc3A         4  ; voice 3: fraction and step in cells
+166        ADC stc3A         4
+170        DEX               2  ; frames until the next event
+172        STY ULA_MC        5  ; the trip ends: where this sits is the level
+177        BEQ S_v7A         2  ; zero: an event is due
+179        STA frc3A         4
+183        BCC nc3_v7A       2
+185        INC f3A + 1       6
+191        JMP commonA       3  ; 66 + 128 = 194
+```
+
+Both ways through a pointer step take eight cycles and both leave the carry
+set, so every add has a known carry coming in and the stored step is one less
+than the real one. This frame has no idle cycle anywhere.
+
+### The drum frame in full
+
+```
+.commonB
+   66  .f0B  LDY &0100         5  ; voice 0: main RAM, through a table
+   71  .v0B  LDA VOL, Y        4
+   75  .f1B  ADC SMPB          4  ; voice 1: the mixer's own bank
+   79  .f2B  LDY &0100         6  ; voice 2: the drum, through a table (waits a cycle)
+   85  .v2B  ADC VOL, Y        4
+   89  .f3B  LDY &0100         6  ; voice 3: through a table (waits a cycle)
+   95  .v3B  ADC VOL, Y        4
+   99        LDY #OFF          2
+101        STA jvB + 1       4
+105        LDA frc3B         4  ; voice 3: fraction and step in cells
+109        ADC stc3B         4
+113        BCC nc3_cB        2
+115        INC f3B + 1       6
+121        STA frc3B         4
+125  .fr0B LDA #0            2  ; voice 0
+127  .st0B ADC #127          2
+129        BCC nc0_cB        2
+131        INC f0B + 1       6
+137        STA fr0B + 1      4
+141  .fr1B LDA #0            2  ; voice 1: store and carry are left to the variant
+143  .st1B ADC #127          2
+145  .ctailB
+             STY ULA_MC        6  ; the trip begins
+151        LDY #ON           2
+153  .jvB  JMP (VTABB + sum) 5
+
+.V7B
+158        STA fr1B + 1      4
+162        BCC nc1_v7B       2
+164        INC f1B + 1       6
+170        DEX               2
+172        STY ULA_MC        5  ; the trip ends
+177        BEQ S_v7B         2
+179        INC f2B + 1       6  ; the drum voice: one sample a frame, nothing else
+185        NOP : NOP : NOP   6  ; the drum frame's only idle cycles
+191        JMP commonB       3  ; 66 + 128 = 194
+```
+
+Voice 2 has no fraction and no add, only the `INC` in the variant. That is
+what pays for the third table fetch in the common block.
+
+### All fifteen variants, one line each
+
+Each line is a variant's normal path in order; all but one end with a jump
+back to the common block, left off here. `BCC/INC` is the eight-cycle pointer
+step. Read down the `STY ULA_MC` write: it moves two cycles later with each
+level, and the generator reorders the other work around it.
+
+**Ordinary frame**
+
+```
+V0   STY ULA_MC │ STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V1   DEX │ STY ULA_MC │ BEQ │ STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V2   STA fr2+1 │ STY ULA_MC │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V3   STA fr2+1 │ DEX │ STY ULA_MC │ BEQ │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V4   STA fr2+1 │ LDA frc3 │ STY ULA_MC │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V5   STA fr2+1 │ LDA frc3 │ DEX │ STY ULA_MC │ BEQ │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V6   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STY ULA_MC │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V7   STA fr2+1 │ LDA frc3 │ ADC stc3 │ DEX │ STY ULA_MC │ BEQ │ STA frc3 │ BCC/INC f3+1
+V8   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ STY ULA_MC │ BCC/INC f3+1 │ DEX │ BEQ
+V9   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ DEX │ STY ULA_MC │ BEQ │ BCC/INC f3+1
+V10  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ DEX │ BEQ │ STY ULA_MC │ BCC/INC f3+1
+V11  STA fr2+1 │ LDA frc3 │ ADC stc3 │ BCC/INC f3+1 │ DEX │ STY ULA_MC │ BEQ │ STA frc3
+V12  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ STY ULA_MC │ DEX │ BEQ
+V13  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ STY ULA_MC │ BEQ
+V14  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ NOP │ STY ULA_MC │ BNE common
+```
+
+**Drum frame**
+
+```
+V0   STY ULA_MC │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V1   DEX │ STY ULA_MC │ BEQ │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V2   STA fr1+1 │ STY ULA_MC │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V3   STA fr1+1 │ DEX │ STY ULA_MC │ BEQ │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V4   STA fr1+1 │ DEX │ BEQ │ STY ULA_MC │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V5   STA fr1+1 │ INC f2+1 │ STY ULA_MC │ BCC/INC f1+1 │ DEX │ BEQ │ NOP×3
+V6   STA fr1+1 │ BCC/INC f1+1 │ STY ULA_MC │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V7   STA fr1+1 │ BCC/INC f1+1 │ DEX │ STY ULA_MC │ BEQ │ INC f2+1 │ NOP×3
+V8   STA fr1+1 │ BCC/INC f1+1 │ DEX │ BEQ │ STY ULA_MC │ INC f2+1 │ NOP×3
+V9   STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ STY ULA_MC │ DEX │ BEQ │ NOP×3
+V10  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ STY ULA_MC │ BEQ │ NOP×3
+V11  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ STY ULA_MC │ NOP×3
+V12  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP │ STY ULA_MC │ NOP×2
+V13  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×2 │ STY ULA_MC │ NOP
+V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ STY ULA_MC
+```
+
+When the count in X reaches zero the `BEQ` is taken, and a tail finishes
+whatever follows it in that line before going to the event code. A taken
+branch costs a cycle more, so where the write comes straight after the `BEQ`
+(V10 in the ordinary frame; V4, V8 and V11 in the drum frame) a frame that
+leaves for an event plays one level up, and the model knows it. The deepest
+cut cannot afford that: in the ordinary frame V14 sits directly in front of
+the common block and ends with the write followed by `BNE common`, so the
+branch is the normal path and nothing can delay the write.
+
 ### Events and held frames
 
 The frame can only increment a pointer's low byte, which wraps. Everything
