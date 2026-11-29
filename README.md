@@ -13,6 +13,12 @@ on an ElkSD128, which has exactly seven free.
 | `electron-lost-patrol-lpt3.ssd` | the player |
 | `electron-lost-patrol-lpt3-f1.ssd` | the same, starting one ULA tick later |
 
+These carry the optimised samples and tables described below. They pass the
+emulator check but have not yet been heard on a real machine; the discs
+before that change are at commit
+[`05916ea`](https://github.com/ebenupton/electron-audio/tree/05916ea), and
+`--plain` rebuilds them.
+
 Boot with SHIFT+BREAK. The loader lists the RAM banks it found, loads for a
 while, and the screen goes dark: screen memory holds samples, so the palette
 is set to black. BREAK stops it.
@@ -149,23 +155,52 @@ second frame (four notes sound at once in a third of the rows); the NMOS
 6502's undocumented opcodes (none adds to memory); and drums stepping
 255/256 of a sample a frame, which cost 1.8 dB until they were made exact.
 
+## The stored bytes, optimised
+
+The compiler records which stored byte each voice reads in every one of the
+2.7 million frames, which volume table it goes through and what level the
+sum picks. None of that depends on the bytes' values. So an offline
+optimiser (`tools/lpopt.py`) chooses every sample byte (41,368 of them),
+every volume-table entry (16 tables of 32) and the level table to minimise
+the error of the levels actually played against an ideal mix, weighted by
+the Electron speaker's measured response combined with the ear's
+sensitivity. The method is coordinate descent, then simulated annealing, on
+the exact model of the player. It starts from samples stored at gain 3 (the
+plain build uses 2).
+
+The player's code and the stream of records are unchanged: only the samples,
+the volume tables and the level table differ, and the result is kept in
+`data/lpt3-opt.npz`.
+
+On the model's score this takes the usual 40 to 70 s window from 7.5 dB to
+8.8 dB, and the whole tune from 7.0 dB to 8.5 dB.
+
+What it cannot fix is the position error of nearest-sample reading. Things
+tried that did not help: refitting the target, a finer weighting, low-passed
+starting samples, open-loop error feedback, and a different gain plan with
+unclipped drums.
+
 ## What has been verified
 
 **In the emulator.** `--check` boots the disc in a headless Electron and
 compares every trip, its time and its width, with the model: 2,735,675
-frames, the whole tune. Every one matches. A shorter build (`--rows 40`) is
-also checked through the end of the tune and into its repeat.
+frames, the whole tune. Every one matches, for the optimised disc as it did
+for the plain one. A shorter build (`--rows 40`) is also checked through the
+end of the tune and into its repeat.
 
 **On the real machine.** An earlier build of this player has been heard on a
 real Electron with an ElkSD128, and plays. The one fault reported was the
 chord note that joined part-way; that was taken out and the pre-scaled copy
-of the pad put in instead. The discs here include that change and have so
-far been verified in the emulator only.
+of the pad put in instead. The plain build includes that change and has so
+far been verified in the emulator only. The optimised discs, which are the
+ones here, have not yet been heard on the real machine either: they are
+verified in the emulator only.
 
 **In the model.** Signal against noise and aliasing over 40 to 70 s of the
-tune, weighted by the speaker's measured response and the ear's: 7.5 dB. On
-the same measure an earlier 256-cycle one-bit tracker scores 5.1 dB, and
-this output stage fed a perfect mix would score 16.0 dB.
+tune, weighted by the speaker's measured response and the ear's: 8.8 dB
+with the optimised bytes, 7.5 dB without. On the same measure an earlier
+256-cycle one-bit tracker scores 5.1 dB, and this output stage fed a perfect
+mix would score 16.0 dB.
 
 ## Building
 
@@ -175,10 +210,37 @@ this output stage fed a perfect mix would score 16.0 dB.
     python3 tools/lpt3.py --rows 40 --check
     python3 tools/lpt3.py --score         # the model's figure
     python3 tools/lpt3.py --wav           # previews/lost-patrol-lpt3-sim.wav
+    python3 tools/lpt3.py --plain         # without the optimised bytes
 
 Both discs rebuild byte for byte. `--rows N` builds the first N rows of the
 song (a quick test: the disc goes to `build/lpt/`). `--check` prints
 `RESULT: every trip matches the model` when it does.
+
+The build takes its samples and tables from `data/lpt3-opt.npz`. `--plain`
+uses the values the compiler computes instead, and combines with the other
+options; its disc goes to `build/lpt/lpt3-plain.ssd` and is, byte for byte,
+the one this repository held before the optimisation. Setting `LPT_OPT` to
+another result file builds from that (its disc also stays in `build/lpt/`).
+
+To run the optimisation again:
+
+    python3 tools/lpopt.py log            # the read log and the reference: build/lpopt/log.npz
+    python3 tools/lpopt.py start --pre 3  # the starting samples, at gain 3: build/lpopt/start.npz
+    python3 tools/lpopt.py run --start build/lpopt/start.npz --sweeps 40 --lt 3
+    python3 tools/lpopt.py run --temp 10 --sweeps 700 --tabs 60 --lt 60
+    python3 tools/lpopt.py run --sweeps 12 --lt 3
+    python3 tools/lpopt.py score build/lpopt/cur.npz
+    python3 tools/lpopt.py ship           # build/lpopt/cur.npz -> data/lpt3-opt.npz
+    python3 tools/lpt3.py --check
+
+The first `run` is coordinate descent, the second annealing, the third
+descent again; each carries on from `build/lpopt/cur.npz`. The bytes are visited in a
+random order, so a second run does not give the same file: the one shipped
+came from runs of these kinds, and one made afterwards by exactly these
+commands scored 8.9 dB (40 to 70 s) and 8.5 dB (the whole tune). It takes
+about ten minutes.
+`lpopt.py score` with no file gives the plain build's figures, and
+`lpopt.py score data/lpt3-opt.npz` the shipped ones.
 
 Needs Python 3 with numpy, scipy and numba, and
 [beebasm](https://github.com/stardot/beebasm). `--check` also needs the
@@ -192,8 +254,8 @@ environment:
 | `CLKH` | `clkh/build/clkh` | the emulator, for `--check` only |
 | `ELK_ROMS` | `~/elite-electron-roms` | ROMs for the emulator |
 
-Two things a build uses are kept in `data/` so that it needs neither a long
-search nor the emulator:
+Two more things a build uses are kept in `data/` so that it needs neither a
+long search nor the emulator:
 
 - `data/frames/`: the two frames, as found by the search.
   `python3 tools/lpframes.py` regenerates them (under a minute) by running
@@ -212,6 +274,7 @@ search nor the emulator:
     tools/lpt2.py       the layer below: the mixer in one bank, the records
     tools/lpt.py        the layer below that: samples, the compiler's model,
                         the start block, the emulator run, the score
+    tools/lpopt.py      the optimiser of the stored bytes
     tools/lp128gen.py   the frame search
     tools/lpframes.py   runs it for the two frames
     tools/lprt.py       reads the song; the reference the score is measured
@@ -223,7 +286,8 @@ search nor the emulator:
     tools/ssd.py        writes DFS disc images
     src/loader.asm      the loader
     src/vsync.asm       the display sync
-    data/               the frames and the start-up trim
+    data/               the frames, the start-up trim and the optimised
+                        bytes (lpt3-opt.npz)
     clkh/               the headless emulator's source
     mods/               the tune
 

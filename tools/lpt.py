@@ -557,6 +557,8 @@ class Compiler:
     # ---- the stream
     def held(self):
         f = self.f
+        if getattr(self, "alog", None) is not None:
+            self.heldf[f] = 1           # (for lpopt.py)
         self.lev[f] = self.hold
         if f:
             self.plog[f] = self.plog[f - 1]
@@ -778,6 +780,10 @@ class Compiler:
             p = V["lo"] << 8 | V["fr"]
             acc = p + V["st"] * (np.arange(1, N + 1) if self.PRE[v] else np.arange(N))
             a = (V["hi"] << 8) | ((acc >> 8) & 255)
+            if getattr(self, "alog", None) is not None:
+                self.alog[f:f + N, v] = a           # (for lpopt.py: the address every voice reads in every frame)
+                if getattr(self, "chlog", None) is not None:
+                    self.chlog[f:f + N, v] = -1 if V["ch"] is None else V["ch"]
             b.append(self.M[a].astype(np.int64))
             nt = self.note_of(v)
             if nt is not None:

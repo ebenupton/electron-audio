@@ -20,7 +20,11 @@ notes that are sounding, which the compiler knows.
 Handlers are overlaid: the half that runs in the stream bank and the half
 that runs in the mixer's bank share addresses (two assemblies, IMG = 0 / 1).
 
-  lpt3.py [--rows N] [--check] [--flag 1] [--score] [--wav]
+  lpt3.py [--rows N] [--check] [--flag 1] [--score] [--wav] [--plain]
+
+The stored bytes (samples, volume tables, level table) are lpopt.py's, from
+data/lpt3-opt.npz, or from the file LPT_OPT names; --plain builds with the
+values computed here instead.
 """
 import argparse, json, os, re, subprocess, sys
 import numpy as np
@@ -28,6 +32,9 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 OUT = os.path.join(ROOT, "build", "lpt3")
+OPTFILE = os.path.join(ROOT, "data", "lpt3-opt.npz")        # lpopt.py's result, as shipped
+OPT = None                      # the file of optimised bytes the compiler takes (main sets it; None: the computed values)
+LOG = False                     # True: the compiler keeps the read log (lpopt.py sets it)
 sys.path.insert(0, HERE)
 import lpt2
 from lpt2 import G, lpt, lprt, Seq, FS, ON, OFF, NL, MAIN0, MAIN1, LOSPLIT, SIL, KV, NATIVE, DRUMS, Opt, BEEBASM, TRIPS, BANKSMP
@@ -487,6 +494,13 @@ class Compiler(lpt2.Compiler):
         V["pend"] = V["pre"] = False
         self.stats["wrap"] = self.stats.get("wrap", 0) + 1
 
+    def table(self, v, nat):
+        n0 = len(self.tabs)
+        k = lpt2.Compiler.table(self, v, nat)
+        if len(self.tabs) > n0 and getattr(self, "opttab", None) is not None:
+            self.tabdata[-1] = self.opttab[n0].astype(np.uint8)        # (the optimised table in place of the computed one)
+        return k
+
     def init2(self):
         pl = self.pl
         self.Vm = {m: [dict(lo=0, hi=SIL >> 8, fr=0, st=128, ch=None, pend=False, pre=False) for _ in range(4)] for m in MODES}
@@ -500,7 +514,29 @@ class Compiler(lpt2.Compiler):
                 self.Vm[m][pl.modes[m].fix]["st"] = 256
         assert not any(NL - 1 in md.slip for md in pl.modes.values())
         self.LT = lpt.leveltab(self.C, NL)
+        if OPT:                                     # lpopt.py's result: every sample byte, the volume tables, the level table
+            z = np.load(OPT)
+            assert len(z["M"]) == 65536
+            keep = self.M.copy()
+            self.M[:] = z["M"]
+            fixed = np.ones(65536, bool)
+            for si in list(self.info.values()) + list(self.binfo.values()) + [self.copy]:
+                fixed[si["base"]:si["base"] + si["n"]] = False
+            assert (self.M[fixed] == keep[fixed]).all(), "%s is not for this layout of the samples" % OPT
+            self.bmem = bytearray(self.M[self.sym["SMPB"]:self.sym["SMPB"] + len(self.bmem)].tobytes())
+            self.memb = self.M[MAIN0:MAIN1].tobytes()
+            self.gap = self.M[MAIN0 - len(self.gap):MAIN0].tobytes()
+            self.opttab = z["TAB"]
+            self.tabdata[0] = self.opttab[0].astype(np.uint8)
+            self.LT = z["LT"].astype(int)
         self.limit = 250
+        if LOG:                                     # the read log (lpopt.py)
+            nf = len(self.lev)
+            self.alog = np.zeros((nf, 4), np.int32)
+            self.tlog = np.full((nf, 4), -1, np.int8)
+            self.heldf = np.zeros(nf, np.int8)
+            self.svcf = np.zeros(nf, np.int8)
+            self.chlog = np.full((nf, 4), -1, np.int8)
         self.mode = "B"
         self.V = self.Vm["B"]
         self.conf = []
@@ -716,6 +752,10 @@ class Compiler(lpt2.Compiler):
 
     def mix(self, f, N, b):
         md = self.md
+        if getattr(self, "alog", None) is not None:
+            for c in md.tab:
+                self.tlog[f:f + N, c] = self.tabs[self.vtm[self.mode][c]]
+            self.svcf[f + N - 1] = 1 + "AB".index(self.mode)        # (a service is entered after this frame, in this mode)
         S = np.ones(N, np.int64)
         for c in range(4):
             S = S + (self.tabdata[self.tabs[self.vtm[self.mode][c]]][b[c]] if c in md.tab else b[c])
@@ -762,7 +802,12 @@ def main():
     ap.add_argument("--flag", type=int, default=0)
     ap.add_argument("--score", action="store_true")
     ap.add_argument("--wav", action="store_true")
+    ap.add_argument("--plain", action="store_true", help="the samples and tables as computed, not lpopt.py's")
     a = ap.parse_args()
+    global OPT, LOG
+    OPT = None if a.plain else os.environ.get("LPT_OPT") or (OPTFILE if os.path.exists(OPTFILE) else None)
+    LOG = bool(os.environ.get("LPT_LOG"))
+    print("stored bytes: %s" % ("optimised (%s)" % os.path.relpath(OPT, ROOT) if OPT else "as computed"))
     os.makedirs(OUT, exist_ok=True)
     tf = os.path.join(OUT, "trim.json")
     dly = lpt.trim("lpt3")
@@ -777,7 +822,7 @@ def main():
     print("samples: main RAM %d bytes of %d, the mixer's bank %d of %d; %d frames (%.1f s), %d held (%.0f a second); %d records, %d bytes in %d stream banks (%d pages each)" % (
         cp.used, MAIN1 - MAIN0, cp.used2, 0xC000 - sym["SMPB"], cp.nf, secs, held, held / secs, len(cp.recs), nb, len(cp.banks), cp.npages))
     print("records:", cp.stats)
-    name = "lpt3%s%s.ssd" % ("-f1" if a.flag else "", "-r%d" % a.rows if a.rows else "")
+    name = "lpt3%s%s%s.ssd" % ("" if OPT else "-plain", "-f1" if a.flag else "", "-r%d" % a.rows if a.rows else "")
     for attempt in range(6):
         code, s2 = assemble(pl, dly)
         assert all(s2[k] == sym[k] for k in sym if k not in ("MF",) and not isinstance(sym[k], list) or k in ("HM",)), "symbols moved"
@@ -818,7 +863,7 @@ def main():
         print("   RESULT: %s" % ("every trip matches the model" if not len(bad) and not len(bg) and n == cp.nf else "MISMATCH or short"))
         break
     print("disc: %s (%d banks)" % (path, nimg))
-    if not a.rows:                      # the whole song: the disc in the repository's root
+    if not a.rows and OPT and os.path.abspath(OPT) == os.path.abspath(OPTFILE):       # the whole song as shipped: the disc in the repository's root
         import shutil
         shutil.copyfile(path, os.path.join(ROOT, "electron-lost-patrol-lpt3%s.ssd" % ("-f1" if a.flag else "")))
         print("wrote electron-lost-patrol-lpt3%s.ssd" % ("-f1" if a.flag else ""))
