@@ -13,12 +13,9 @@ on an ElkSD128, which has exactly seven free.
 | `electron-lost-patrol-lpt3.ssd` | the player |
 | `electron-lost-patrol-lpt3-f1.ssd` | the same, starting one ULA tick later |
 
-These are the final build: the optimised samples and tables, with the pitch
-and note fixes described below. They pass the emulator check over the whole
-tune. This build had not yet been recorded on a real machine when this was
-written (see "What has been verified"). The discs before these changes are
-at commit
-[`f9852c3`](https://github.com/ebenupton/electron-audio/tree/f9852c3).
+They pass the emulator check over the whole tune. This build had not yet
+been recorded on a real machine when this was written (see "How it is
+checked").
 
 | Result | |
 |---|---|
@@ -38,227 +35,146 @@ cuts the tick that is already low, and is silent or nearly so. Which is which de
 but the start is synchronised to the display, so on a given machine it
 should be the same one every time.
 
-## How the output is driven
 
-The ULA's sound output is a flip-flop that toggles each time a counter runs
-out. The counter ticks every 16 µs (32 cycles of the 2 MHz clock) and is
-reloaded from `&FE06`. With `&FE06` = 0 the output toggles every tick: a
-31.25 kHz square wave, one tick high and one low, which nobody can hear.
-That is the carrier.
+An illustrated account of how it works, with a figure of the cut that can be
+adjusted, is at
+<https://claude.ai/artifact/BcDUsLaQSJCHh5Whwj2mnV>. The same description
+follows.
 
-Bits 1 and 2 of `&FE07` select what the counter is for. Mode 01 is sound;
-mode 11 holds the output low and stops the counter. Switching to 11 and back
-(a "trip") therefore cuts a piece out of the output, and a test disc that
-tried every width at every phase against the tick showed exactly what a trip
-does. The tick clock is high from about 7 µs to 15.8 µs into each tick. A
-trip that lies wholly inside that window gains a tick, one that contains all
-of it loses a tick, and anything else simply removes the output for as long
-as it overlaps a high tick, in steps of 1 µs (two cycles).
+## The output stage: a carrier with one cut in each period
 
-So: a trip that starts late in the low tick and ends 0.7 + j µs into the
-high tick, for j = 0 to 14, removes that much of the pulse and nothing else.
-That is fifteen pulse widths, set by where one write lands, and so fifteen
-output levels at up to 31.25 kHz. It is about 6 dB quieter than driving the
-output as a plain one-bit stream.
+The sound hardware is a counter and a flip-flop in the ULA. The counter ticks
+every 16 µs and, with 0 written once to `&FE06`, the flip-flop toggles on
+every tick: a 31.25 kHz square wave, above hearing.
 
-Two things follow from the hardware. The ticks are locked to the video, so a
-player that starts at a fixed time after the display-end interrupt
-(`src/vsync.asm`) meets them at the same phase on every boot. And every
-access to main RAM (`&0000`-`&7FFF`, which includes the stack and zero page)
-or to `&FExx` is slow: it waits for a clock phase and then takes two cycles,
-while sideways RAM is fast. The player runs from sideways RAM with
-interrupts off, uses no stack while it plays, and every path through it is
-counted to the cycle.
+Bits in `&FE07` select the ULA's mode, and a short trip from sound mode to
+another mode and back gates the output low. A write can land on any 1 MHz
+edge, so the ends of a trip can be placed in 1 µs steps. The player makes one
+trip in each carrier period. It starts late in the low tick, where it removes
+nothing, and ends 0.7 + j µs into the high tick, with j from 0 to 14. What is
+left of the pulse is the output sample: fifteen levels, 1 µs (two processor
+cycles) apart.
 
-## The frame
+A trip is only safe at the right phase. The ULA's internal tick clock is high
+from about 7 to 15.8 µs into each tick, and a trip must cover one end of that
+pulse and no more, or a tick is gained or lost. The tick is locked to the
+video timing, so the loader synchronises to the display before the player
+starts, and from then on every write falls on a known cycle. The player
+cannot tell which of the two carrier ticks is the high one, which is why
+there are two discs.
 
-A frame is 128 cycles: two carrier periods, 64 µs. In it four voices' sample
-pointers are stepped, a byte is fetched for each, they are summed, and the
-first of the two pulses is cut to the level the sum selects. The second
-pulse is left whole.
+## The mixer: one frame of 128 cycles
 
-**A common block and fifteen variants.** The level has to be chosen by where
-a write lands, not by a value, so the frame ends in a jump through a table
-indexed by the sum (`JMP (table + sum)`) to one of fifteen variants, one for
-each level, each with its cut-ending write in a different place. A copy of
-the whole frame for each level cannot work, because all the state (pointers,
-fractions, steps) lives in instruction operands and one copy cannot see what
-another wrote. So the frame is one common block, which owns all the state,
-and fifteen variants that differ only in where the write sits among work
-that has no state of its own. Cycles in the variants turned out to be spare
-and cycles in the common block scarce, so everything stateless was moved
-into the variants.
+A frame is two carrier periods, a mix rate of 15,625 Hz. In it the player
+fetches four sample bytes, adds them, steps four pointers and makes one trip.
+Samples are stored already scaled so that the sum of four needs no further
+arithmetic: the sum is the low byte of an indirect jump.
 
-The order of the instructions is found by exhaustive search
-(`tools/lp128gen.py`): it places every item of work around the writes, with
-the slow-access rule applied, and reports whether the frame fits 128 cycles.
+A frame is one common block followed by one of fifteen variants, reached
+through a jump table indexed by the sum. The variants do the same work in the
+same time and differ only in where the write that ends the trip sits. The
+jump table is therefore the map from sum to output level.
 
-**Events are held frames.** A sample pointer is a page and a low byte that
-wraps, and the frame has no cycles to test for the wrap. So every page step
-of every pointer is worked out in advance, by an exact model of the player,
-and compiled with the notes into one stream of records: about 21,000 page
-steps, 70.3 KB in all. The frame counts down in X. When it runs out, the
-next frame is a held frame: it repeats the current level, moves no pointer,
-and obeys one record (a count until the next one, and at most one byte: a
-pointer's page, a step, a volume table and so on). There are 182 held
-frames a second.
+- **State lives in operands.** A voice's pointer is the address field of the
+  instruction that fetches its sample. Its fractional position and its step
+  are the immediate operands of an add. There are no variables and no
+  subroutine calls.
+- **Slow memory is costed exactly.** Any access to main RAM or the ULA waits
+  for a slower clock phase; sideways RAM does not. A generator
+  (`tools/lp128gen.py`) lays out every path, prices each access at the phase
+  where it falls, and searches for an arrangement that takes exactly 128
+  cycles. Cycles are scarce in the common block and spare in the variants,
+  which mostly wait, so stateless work is placed there.
+- **Volume comes from tables or from the stored bytes.** A plain voice adds
+  its byte as stored. A table voice reads its byte into Y and adds an entry
+  of a 64-byte volume table chosen by the instruction's operand.
+- **Two frames.** The ordinary frame has four variable-rate voices and two
+  table voices. The drum frame gives one voice a fixed step of exactly one
+  sample, which needs only an `INC`, and spends the saving on a third table.
+  The player switches frames whenever a drum sounds.
 
-**The mixer in one bank.** A held frame fetches no samples, so the bank that
-holds the mixer need not be mapped while it runs. The mixer, all its state
-and channel 0's samples live in one bank. The stream lives in five others,
-each of which begins with a copy of the reader and the record handlers at
-the same addresses. A held frame pages to the stream bank, reads a record
-there (the position in the stream is that bank's own state), pages back with
-the count in X and the argument in Y, and applies it. Nothing is copied or
-restored when the stream moves to its next bank, because the mixer never
-moves. The other channels' samples fill main RAM up to `&7FFF`; a seventh
-bank carries the bottom of that memory until the filing system has finished
-with it. A voice in main RAM that is playing nothing reads the stack page
-(`&0100`), which the start-up code fills with the silent value: the player
-uses no stack, and this leaves everything from the end of the start-up
-code to `&7FFF` for samples.
+### Events and held frames
 
-**Two frames, and drum mode.** Volume costs cycles: a voice with a volume
-table needs four more than one that plays its sample as stored. The ordinary
-frame has four variable-rate voices and tables on two of them. A drum is
-always played at the rate it is stored at, and a voice that only ever steps
-one sample a frame needs a single `INC`; that saving pays for a third table.
-So there is a second frame, drum mode: three variable-rate voices, one
-fixed-rate voice, three tables. Each mode has its own common block and
-variants in the mixer's bank, and the song switches between them, 198 times,
-with ordinary records: drum mode whenever a drum is sounding, the ordinary
-frame when all three of the other channels are playing notes.
+The frame can only increment a pointer's low byte, which wraps. Everything
+else is an event: a pointer moving to its next page, a note starting, a
+volume table changing, a loop turning, a switch of frame. The frame counts
+down to the next event in X. When the count runs out it takes a held frame:
+the last cut is repeated, no pointer moves, and the frame's time is spent
+obeying one record of two or three bytes. About 185 frames a second are held.
 
-**The fifteenth level.** Entering a held frame costs a cycle (a taken
-branch), which at some levels moves that one frame's cut a level up; the
-model knows this and the compiler allows for it. At the deepest level a late
-cut would run past the end of the tick and lose it, so for a while the
-player used fourteen levels. Now the deepest level's variant sits in front
-of its common block and ends with `BNE common`: the taken branch is the
-normal path, and the event is the fall-through, after the write. An event
-can no longer delay that cut, and all fifteen levels are used.
+### Memory
 
-## Compromises
+- **The mixer's bank** of sideways RAM holds both frames, the tables and the
+  event handlers (6 KB), and channel 0's samples (10 KB), which are fast to
+  fetch from there.
+- **Five stream banks** hold the 71 KB of event records. A held frame pages
+  one in, reads a record with code that sits at the same addresses in every
+  bank, and pages back.
+- **Main RAM** from the end of the start-up code to `&7FFF` holds the other
+  samples. Idle voices read a page of silence kept in the stack page, which
+  nothing else uses once the player is running.
+- **A seventh bank** carries the low part of main memory while the loader is
+  still using that memory itself.
 
-- The mixer takes the nearest stored sample: no interpolation. This is the
-  limit on quality (see the figures below), not the output stage.
-- Voices are five bits wide, so that twice the sum of four fits the jump
-  table's index.
-- A note on a voice with no volume table plays at the level it is stored at
-  if it is loud enough for that to pass, and is otherwise left out. Channels
-  are allocated to voices note by note to avoid this, and the cases left
-  over are covered by two extra copies of the pad sample in main RAM (next
-  two points). Over the whole tune no note is too loud and none is dropped.
-- Two chord passages are written at one volume for a row and then another.
-  For those there is a copy of the pad that is already scaled.
-- The third note of a chord that fades in over eight rows (at 10.2 s) has no
-  table free. It has a copy of the pad with the fade baked in, row by row,
-  which it joins at the fade's second row, where the first row was silent
-  anyway. Letting the note join part-way through, from the ordinary sample,
-  was tried earlier and, on the real machine, was very noticeable.
-- The samples are high-passed at 450 Hz: the Electron's speaker gives
-  nothing below that, and the bass took most of the range.
-- One pulse in two is cut, so the swing is half of what the carrier allows
-  and there is a component at 15.6 kHz.
-- The screen is dark while it plays.
+## The offline pipeline
 
-Things that were tried and did not work or did not fit: a 160-cycle frame
-(two and a half carrier periods); cutting both pulses of a 128-cycle frame
-with four voices (14 cycles over); three volume tables with four
-variable-rate voices; a voice that only ever plays at the mix rate, with no
-second frame (four notes sound at once in a third of the rows); the NMOS
-6502's undocumented opcodes (none adds to memory); and drums stepping
-255/256 of a sample a frame, which cost 1.8 dB until they were made exact.
+The Electron does no decision-making. The build turns the MOD file into
+sample memory and an event stream, using an exact model of the player.
 
-## Pitch, silent notes and space: what changed in the final build
+1. **Prepare the samples.** Each sample is filtered and resampled to its
+   stored rate. Drums are stored at the mix rate so they step by exactly one.
+   Tonal samples are stored at rates chosen so that the tune's common notes
+   fall close to whole steps, and the pad's loop length is chosen the same
+   way. Bytes the tune never reaches are trimmed.
+2. **Make the pre-scaled copies.** The tune's pad chords need three notes at
+   reduced volume but the ordinary frame has two tables. Two extra copies of
+   the pad carry their volume changes baked in, one of them a whole fade-in,
+   and play on the plain voice.
+3. **Compile the song.** The compiler walks the tune row by row, gives each
+   note a voice (a table voice if its volume differs from the stored one, the
+   fixed-rate voice for a drum), chooses the frame, and runs the model
+   forward frame by frame. Wherever the model says a pointer wraps or a note
+   changes, it emits a record. A note the tune starts at volume 0 simply
+   silences its channel.
+4. **Correct the pitch.** No pointer moves in a held frame, so held frames
+   lower the pitch of whatever is sounding. A second pass counts the lone
+   held frames inside each note's life and rounds that note's 8-bit step from
+   its exact pitch with that correction. Runs of held frames at row
+   boundaries are stalls of up to 2.8 ms, not changes of pitch, and are left
+   out of the count.
+5. **Optimise what the mixer reads.** The model gives the address every voice
+   reads in every frame. Against a clean band-limited rendering of the tune,
+   simulated annealing (`tools/lpopt.py`) adjusts the stored sample bytes,
+   the volume-table entries and the sum-to-level map to minimise the error,
+   weighted by the measured response of the Electron's speaker and by the
+   ear's sensitivity. This is free at run time.
+6. **Build the disc.** The loader fills the banks, parks the low part of main
+   memory in a spare bank until it has finished using that memory itself,
+   synchronises to the display and jumps in.
 
-An earlier optimised build was recorded on a real Electron. The recording
-matched the model, so what was wrong in it was wrong in the compiler, and
-comparing it with a plain Amiga rendering of the tune showed two faults.
+## How it is checked
 
-**Notes at volume 0.** The tune starts 42 notes at volume 0 and never raises
-them: it is how the composer cuts a channel. The compiler treated volume 0
-as "no change needed", so on a voice with no table these played at the full
-stored level, and they sounded as stuck notes. Such a note now only ends
-what was on its channel, and a note that begins at volume 0 and rises later
-is counted as needing a table.
+- **Against the model.** A cycle-accurate emulator runs the disc for the
+  whole song (`--check`). All 2,735,675 trips fall on the right cycle with
+  the level the model predicts.
+- **Against an independent rendering.** The model's output is compared with a
+  plain Amiga-style rendering of the MOD that shares nothing with the
+  compiler, for loudness over time and for pitch. The quality score alone
+  cannot see a wrong note or a wrong pitch, because its reference follows the
+  compiler's own decisions.
+- **Against the machine.** A recording of an earlier build on a real Electron
+  was aligned with the model: no frame was lost in 163 seconds, and what the
+  model could not explain was within 1.1 dB of the room's noise. The final
+  build had not yet been recorded on a real machine when this was written;
+  reading silence from the stack page is the part least tested there.
 
-**Pitch.** A held frame moves no sample pointer, and about 1.2% of frames
-are held, so everything played 16 to 20 cents flat, and by an amount that
-wandered with how busy the stream was. Each note's step is now raised to
-make up for the held frames in that note's own life, as counted from an
-earlier pass of the compiler (`data/lpt3-pmap.json`). Only lone held frames
-count. A run of four or more, which is what happens at a row boundary when
-several notes start, is a stall of a millisecond or two: a jump in phase,
-not a change of pitch, and correcting for it as pitch would make the note
-sharp for the rest of its life.
+## Where it stands
 
-A step is a whole number of 256ths of a stored byte, so the correction can
-only be as good as the rounding allows. The rates the tonal samples are
-stored at, and the length of the pad's stored loop, are therefore chosen so
-that the notes the tune uses most fall near whole steps
-(`tools/lptune.py` prints the best choices). The pad's loop no longer has to
-end on a page boundary: its pointer is set back by a record as it passes the
-end, as was already done for its copy. The result is 2.6 cents rms.
-
-**Space.** The silent page moved from `&7F00` to the stack page, and the
-tails of samples that the tune never reads were cut (`tools/lpcov.py`
-measures them; about 7 KB). That made room for the pad's second copy, the one
-with the fade-in baked in, which restores the last note that used to be
-dropped.
-
-## The stored bytes, optimised
-
-The compiler records which stored byte each voice reads in every one of the
-2.7 million frames, which volume table it goes through and what level the
-sum picks. None of that depends on the bytes' values. So an offline
-optimiser (`tools/lpopt.py`) chooses every sample byte (34,212 of them),
-every volume-table entry (16 tables of 32) and the level table to minimise
-the error of the levels actually played against an ideal mix, weighted by
-the Electron speaker's measured response combined with the ear's
-sensitivity. The method is simulated annealing, then coordinate descent, on
-the exact model of the player. It starts from the samples as computed at a
-stored gain of 3.
-
-The player's code and the stream of records are unchanged by it: only the
-samples, the volume tables and the level table differ, and the result is
-kept in `data/lpt3-opt.npz`.
-
-On the model's score this takes the usual 40 to 70 s window from 9.8 dB to
-11.0 dB, and the whole tune from 8.9 dB to 9.9 dB. (The optimised build
-before the fixes above scored 8.8 dB and 8.5 dB.)
-
-What it cannot fix is the position error of nearest-sample reading. Things
-tried that did not help: refitting the target, a finer weighting, low-passed
-starting samples, open-loop error feedback, and a different gain plan with
-unclipped drums.
-
-## What has been verified
-
-**In the emulator.** `--check` boots the disc in a headless Electron and
-compares every trip, its time and its width, with the model: 2,735,675
-frames, the whole tune. Every one matches, for the final disc and for the
-plain build. A shorter build (`--rows 40`) is also checked through the end
-of the tune and into its repeat.
-
-**On the real machine.** The build before this one (optimised bytes, without
-the fixes above) was recorded on a real Electron with an ElkSD128. The
-recording matched the model: no frames were lost, and what was left after
-taking the model's output away was within 1.1 dB of the room's noise. That
-is how the two faults described above were found, since they were in what
-the compiler asked for and not in how the machine played it.
-
-The final build, the one on these discs, passes in the emulator but had not
-yet been recorded on hardware when this was written. One thing in it is new
-to the real machine: reading silence from the stack page. Nothing should
-write there while the player runs (interrupts are off and it uses no
-stack), and the emulator agrees, but it is untested on the machine itself.
-
-**In the model.** Signal against noise and aliasing over 40 to 70 s of the
-tune, weighted by the speaker's measured response and the ear's: 11.0 dB.
-On the same measure an earlier 256-cycle one-bit tracker scores 5.1 dB, and
-this output stage fed a perfect mix would score 16.0 dB. Each build also
-prints the pitch error of its tonal notes, which the score does not measure.
+The model score is signal against noise and aliasing, measured against a
+band-limited reference of the same passage. The same output stage fed a
+perfect mix scores about 16 dB. The gap belongs to the mixer: it reads the
+nearest stored sample with no interpolation, and the frame has no cycles left
+for better.
 
 ## Known limits
 
