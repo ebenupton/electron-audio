@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lost Patrol on a notched carrier (updated account)</title>
+<title>Lost Patrol on a notched carrier</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
@@ -86,16 +86,22 @@ pre.tight{font-size:.7rem;padding:.8rem .8rem}
 <main>
 
 <header>
-  <div class="kicker">Acorn Electron · ULA sound · 29 November 2026</div>
+  <div class="kicker">Acorn Electron · ULA sound · 30 November 2026</div>
   <h1>The Electron gets fifteen volume levels by cutting slices out of a square wave</h1>
   <p class="lede">The Acorn Electron has one square-wave sound channel and no volume control. This player puts the four-channel <em>Lost Patrol</em> theme through it, all 175 seconds, mixed live. This page describes how: the output stage, the 128-cycle mixer, and the offline pipeline that prepares everything the mixer reads.</p>
   <div class="facts">
     <div><b>15</b><span>output levels, 1 µs apart</span></div>
     <div><b>15.6 kHz</b><span>mix rate: four channels in 128 CPU cycles</span></div>
-    <div><b>11.0 dB</b><span>model score, mid-tune</span></div>
+    <div><b>11.0 dB</b><span>model score mid-tune against a band-limited reference; 9.7 against an Amiga 500-style one</span></div>
     <div><b>2.6 cents</b><span>rms pitch error</span></div>
   </div>
 </header>
+
+<section>
+  <h2>The disc</h2>
+  <p>It needs an Electron with seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for about half a minute. Then the screen goes dark (screen memory holds samples, so the palette is set to black) and the machine plays three pips, pauses for a second, plays three more, pauses, and so on round. Only one of the two sets can be heard; the other is silent or nearly so. <strong>Press SPACE in the pause after the pips that can be heard</strong>, and the tune starts. BREAK stops it.</p>
+  <p>If no pips can be heard at all, the volume is too low, or the first set to play was the silent one: wait for the next. The choice is needed because the player cannot tell which of the carrier's two ticks is the high one, as the next section explains. Each set of pips cuts one of the two ticks, as the player would, so the set that can be heard is the choice that plays.</p>
+</section>
 
 <section>
   <h2>The output stage: a carrier with one cut in each period</h2>
@@ -130,7 +136,7 @@ pre.tight{font-size:.7rem;padding:.8rem .8rem}
     </div>
     <figcaption>Move the slider to change the level. The trip's start never moves; its end moves in 1 µs steps, which is two processor cycles.</figcaption>
   </figure>
-  <p>A trip is only safe at the right phase. The ULA's internal tick clock is high from about 7 to 15.8 µs into each tick, and a trip must cover one end of that pulse and no more, or a tick is gained or lost. The tick is locked to the video timing, so the loader synchronises to the display before the player starts, and from then on every write falls on a known cycle. The player cannot tell which of the two carrier ticks is the high one, so the disc comes in two versions.</p>
+  <p>A trip is only safe at the right phase. The ULA's internal tick clock is high from about 7 to 15.8 µs into each tick, and a trip must cover one end of that pulse and no more, or a tick is gained or lost. The tick is locked to the video timing, so the loader synchronises to the display before the player starts, and from then on every write falls on a known cycle. What it cannot tell is which of the two carrier ticks is the high one. A trip in the tick that is already low removes nothing, so a player started on the wrong tick is silent. That is why the disc asks.</p>
 </section>
 
 <section>
@@ -293,13 +299,14 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
   <p>When the count in X reaches zero the <code>BEQ</code> is taken, and a tail finishes whatever follows it in that line before going to the event code. A taken branch costs a cycle more, so where the write comes straight after the <code>BEQ</code> (V10 in the ordinary frame; V4, V8 and V11 in the drum frame) a frame that leaves for an event plays one level up, and the model knows it. The deepest cut cannot afford that: in the ordinary frame V14 sits directly in front of the common block and ends with the write followed by <code>BNE common</code>, so the branch is the normal path and nothing can delay the write.</p>
 
   <h3>Events and held frames</h3>
-  <p>The frame can only increment a pointer's low byte, which wraps. Everything else is an event: a pointer moving to its next page, a note starting, a volume table changing, a loop turning, a switch of frame. The frame counts down to the next event in X. When the count runs out it takes a held frame: the last cut is repeated, no pointer moves, and the frame's time is spent obeying one record of two or three bytes. About 185 frames a second are held.</p>
+  <p>The frame can only increment a pointer's low byte, which wraps. Everything else is an event: a pointer moving to its next page, a note starting, a volume table changing, a loop turning, a switch of frame. The frame counts down to the next event in X. When the count runs out it takes a held frame: the last cut is repeated, no pointer moves, and the frame's time is spent obeying one record of two or three bytes. About 182 frames a second are held.</p>
 
   <h3>Memory</h3>
   <ul>
     <li><strong>The mixer's bank</strong> of sideways RAM holds both frames, the tables and the event handlers (6 KB), and channel 0's samples (10 KB), which are fast to fetch from there.</li>
-    <li><strong>Five stream banks</strong> hold the 71 KB of event records. A held frame pages one in, reads a record with code that sits at the same addresses in every bank, and pages back.</li>
+    <li><strong>Five stream banks</strong> hold the 70,000 bytes of event records. A held frame pages one in, reads a record with code that sits at the same addresses in every bank, and pages back.</li>
     <li><strong>Main RAM</strong> from the end of the start-up code to <code>&amp;7FFF</code> holds the other samples. Idle voices read a page of silence kept in the stack page, which nothing else uses once the player is running.</li>
+    <li><strong>A seventh bank</strong> carries the low part of main memory, and the code that plays the pips, while the loader is still using that memory itself.</li>
   </ul>
 </section>
 
@@ -308,40 +315,44 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
   <p>The Electron does no decision-making. A build on a modern machine turns the MOD file into sample memory and an event stream, using an exact model of the player.</p>
   <ol class="steps">
     <li><strong>Prepare the samples.</strong> Each sample is filtered and resampled to its stored rate. Drums are stored at the mix rate so they step by exactly one. Tonal samples are stored at rates chosen so that the tune's common notes fall close to whole steps, and the pad's loop length is chosen the same way. Bytes the tune never reaches are trimmed.</li>
-    <li><strong>Make the pre-scaled copies.</strong> The tune's pad chords need three notes at reduced volume but the ordinary frame has two tables. Two extra copies of the pad carry their volume changes baked in, one of them a whole fade-in, and play on the plain voice.</li>
+    <li><strong>Make the pre-scaled copies.</strong> The tune's pad chords need three notes at reduced volume but the ordinary frame has two tables. Two extra copies of the pad carry their volume changes in their bytes, one of them a whole fade-in, and play on the plain voice.</li>
     <li><strong>Compile the song.</strong> The compiler walks the tune row by row, gives each note a voice (a table voice if its volume differs from the stored one, the fixed-rate voice for a drum), chooses the frame, and runs the model forward frame by frame. Wherever the model says a pointer wraps or a note changes, it emits a record. A note the tune starts at volume 0 simply silences its channel.</li>
     <li><strong>Correct the pitch.</strong> No pointer moves in a held frame, so held frames lower the pitch of whatever is sounding. A second pass counts the lone held frames inside each note's life and rounds that note's 8-bit step from its exact pitch with that correction. Runs of held frames at row boundaries are stalls of up to 2.8 ms, not changes of pitch, and are left out of the count.</li>
-    <li><strong>Optimise what the mixer reads.</strong> The model gives the address every voice reads in every frame. Against a clean band-limited rendering of the tune, simulated annealing adjusts the stored sample bytes, the volume-table entries and the sum-to-level map to minimise the error, weighted by the measured response of the Electron's speaker and by the ear's sensitivity. This is free at run time.</li>
-    <li><strong>Build the disc.</strong> The loader fills the banks, parks the low part of main memory in a spare bank until it has finished using that memory itself, synchronises to the display and jumps in.</li>
+    <li><strong>Optimise what the mixer reads.</strong> The model gives the address every voice reads in every frame. Against a band-limited rendering of the same notes, simulated annealing adjusts the stored sample bytes, the volume-table entries and the sum-to-level map to minimise the error, weighted by the measured response of the Electron's speaker and by the ear's sensitivity. This costs nothing at run time.</li>
+    <li><strong>Build the disc.</strong> The loader fills the banks and parks the low part of main memory in a spare bank until it has finished using that memory itself. The pips follow, and then the start code: it synchronises to the display, fills the stack page with silence and jumps in.</li>
   </ol>
 </section>
 
 <section>
   <h2>How it is checked</h2>
   <ul>
-    <li><strong>Against the model.</strong> A cycle-accurate emulator runs the disc for the whole song. All 2,735,675 trips fall on the right cycle with the level the model predicts.</li>
-    <li><strong>Against an independent rendering.</strong> The model's output is compared with a plain Amiga-style rendering of the MOD that shares nothing with the compiler, for loudness over time and for pitch. The quality score alone cannot see a wrong note or a wrong pitch, because its reference follows the compiler's own decisions.</li>
-    <li><strong>Against the machine.</strong> A recording of an earlier build on a real Electron was aligned with the model: no frame was lost in 163 seconds, and what the model could not explain was within 1.1 dB of the room's noise.</li>
+    <li><strong>Against the model.</strong> A cycle-accurate emulator runs the disc for the whole song. All 2,735,675 trips fall on the right cycle with the level the model predicts. The shipped disc is run the same way with SPACE pressed in the pause after each set of pips in turn: each set cuts the tick it should, the player starts on the tick chosen, and again every trip matches.</li>
+    <li><strong>Against an independent rendering.</strong> The model's output was compared with a plain Amiga-style rendering of the MOD that shares nothing with the compiler, for loudness over time and for pitch.</li>
+    <li><strong>Against the machine.</strong> An earlier build with optimised bytes was recorded on a real Electron and aligned with the model: no frame was lost in 163 seconds, and what the model could not explain was within 1.1 dB of the room's noise. The final build and the pips pass in the emulator.</li>
   </ul>
 </section>
 
 <section>
   <h2>Where it stands</h2>
+  <p>The model score is signal against noise and aliasing: the part of the model's output that follows a reference against the part that does not, weighted by the measured response of the Electron's speaker and by the ear. The reference is a rendering of the same notes at the positions the player itself reaches, so the score cannot see a wrong pitch or a wrong note; pitch is measured separately. Two references have been used.</p>
   <div class="tw">
   <table>
-    <thead><tr><th>Measure</th><th class="n">Value</th></tr></thead>
+    <thead><tr><th>Measure</th><th class="n">Shipped bytes</th><th class="n">Bytes as computed</th></tr></thead>
     <tbody>
-      <tr><td>Model score, 40 to 70 s (signal against noise and aliasing)</td><td class="n">11.0 dB</td></tr>
-      <tr><td>Model score, whole tune</td><td class="n">9.9 dB</td></tr>
-      <tr><td>Model score, the quiet opening (5 to 25 s)</td><td class="n">7.6 dB</td></tr>
-      <tr><td>The same output stage fed a perfect mix</td><td class="n">about 16 dB</td></tr>
-      <tr><td>Pitch error, rms; nine notes in ten</td><td class="n">2.6 cents; within 4.3</td></tr>
-      <tr><td>Notes dropped, stuck or played at the wrong volume</td><td class="n">none</td></tr>
+      <tr><td>Band-limited reference (the original samples interpolated smoothly), 40 to 70 s</td><td class="n">11.0 dB</td><td class="n">9.8 dB</td></tr>
+      <tr><td>Band-limited reference, whole tune</td><td class="n">9.9 dB</td><td class="n">8.9 dB</td></tr>
+      <tr><td>Amiga 500-style reference (each sample value held flat until the next, as Paula does), 40 to 70 s</td><td class="n">9.7 dB</td><td class="n">8.7 dB</td></tr>
+      <tr><td>Amiga 500-style reference, whole tune</td><td class="n">8.7 dB</td><td class="n">7.9 dB</td></tr>
+      <tr><td>The same output stage fed a perfect mix (band-limited reference, 40 to 70 s)</td><td class="n">about 16 dB</td><td class="n"></td></tr>
+      <tr><td>Pitch error, rms; nine notes in ten</td><td class="n">2.6 cents; within 4.3</td><td class="n"></td></tr>
+      <tr><td>Notes dropped, stuck or played at the wrong volume</td><td class="n">none</td><td class="n"></td></tr>
     </tbody>
   </table>
   </div>
-  <p>The gap to 16 dB belongs to the mixer: it reads the nearest stored sample with no interpolation, and the frame has no cycles left for better. One low bass note is about 11 cents out, where a single step is 21 cents. The stalls at busy row boundaries remain.</p>
-  <p class="note">The final build has been checked in the emulator and is on the card, but has not yet been recorded on a real Electron. Reading silence from the stack page is the part least tested there.</p>
+  <p>The band-limited reference is the one the optimiser minimises. The Amiga 500-style one is the more faithful: it is how the tune sounded on the machine it was written for, and the first counts the Amiga's own stair-steps as error.</p>
+  <p>The optimiser's gain, about 1 dB on either reference, is noise shaping. It moves error to frequencies that the weighting counts for less and leaves the signal as it was. It exists only under the speaker weighting, so it is worth as much as the measurement of the speaker and no more.</p>
+  <p>The gap to 16 dB belongs to the mixer: it reads the nearest stored sample with no interpolation, and the frame has no cycles left for better. One low bass note is about 11 cents out, where a single step is 21 cents. At a busy row boundary several records run back to back and the output holds its level for up to 2.8 ms. The kick and the snare are stored band-limited at the mix rate, so the images that an Amiga adds to them between 5.6 and 7 kHz are absent.</p>
+  <p class="note">An earlier build was recorded on a real Electron and matched the model. The final build and the pips pass in the emulator. Neither the pips nor the reading of silence from the stack page had been confirmed on a real machine when this was written.</p>
 </section>
 
 <footer>

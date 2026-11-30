@@ -8,33 +8,36 @@ channel at fifteen levels.
 It needs an Electron with seven 16K banks of sideways RAM. It was developed
 on an ElkSD128, which has exactly seven free.
 
-| Disc | |
-|---|---|
-| `electron-lost-patrol-lpt3.ssd` | the player |
-| `electron-lost-patrol-lpt3-f1.ssd` | the same, starting one ULA tick later |
+## The disc
 
-They pass the emulator check over the whole tune. This build had not yet
-been recorded on a real machine when this was written (see "How it is
-checked").
+`electron-lost-patrol.ssd`. Boot it with SHIFT+BREAK. The loader lists the
+RAM banks it found and loads for about half a minute. Then the screen goes
+dark (screen memory holds samples, so the palette is set to black) and the
+machine plays three pips, pauses for a second, plays three more, pauses, and
+so on round. Only one of the two sets can be heard; the other is silent or
+nearly so. **Press SPACE in the pause after the pips that can be heard**, and
+the tune starts. BREAK stops it.
+
+If no pips can be heard at all, the volume is too low, or the first set to
+play was the silent one: wait for the next.
+
+The choice is needed because the player cannot tell which of the carrier's
+two ticks is the high one (see below). It cuts one tick in each period; if
+that is the tick which is already low, nothing comes out. Each set of pips
+cuts one of the two ticks, as the player would, so the set that can be heard
+is the choice that plays.
 
 | Result | |
 |---|---|
-| Model score, 40 to 70 s | 11.0 dB |
-| Model score, whole tune | 9.9 dB (5 to 25 s: 7.6; 100 to 130 s: 9.9) |
+| Model score against a band-limited reference | 11.0 dB at 40 to 70 s; 9.9 dB over the whole tune |
+| Model score against an Amiga 500-style reference | 9.7 dB at 40 to 70 s; 8.7 dB over the whole tune |
 | Pitch error of the tonal notes | 2.6 cents rms; 5% to 95% within ±4.3; worst about 11, on a low bass note |
 | Notes dropped, stuck or too loud | none |
 | Emulator check, whole tune | every trip matches the model |
+| Real machine | an earlier build recorded and matched to the model; this disc not yet confirmed |
 
-Boot with SHIFT+BREAK. The loader lists the RAM banks it found, loads for a
-while, and the screen goes dark: screen memory holds samples, so the palette
-is set to black. BREAK stops it.
-
-There are two discs because the player cannot tell which of two ticks the
-ULA's output is high in (see below). One of them plays the tune; the other
-cuts the tick that is already low, and is silent or nearly so. Which is which depends on nothing the program can read,
-but the start is synchronised to the display, so on a given machine it
-should be the same one every time.
-
+"Where it stands" says what the two references are, and "How it is checked"
+what has and has not been tried on a real machine.
 
 The same description as an illustrated page, with a slider that moves the
 cut, is in [`docs/index.html`](docs/index.html) (open it in a browser).
@@ -59,9 +62,9 @@ A trip is only safe at the right phase. The ULA's internal tick clock is high
 from about 7 to 15.8 µs into each tick, and a trip must cover one end of that
 pulse and no more, or a tick is gained or lost. The tick is locked to the
 video timing, so the loader synchronises to the display before the player
-starts, and from then on every write falls on a known cycle. The player
-cannot tell which of the two carrier ticks is the high one, which is why
-there are two discs.
+starts, and from then on every write falls on a known cycle. What it cannot
+tell is which of the two carrier ticks is the high one, which is why the disc
+asks.
 
 ## The mixer: one frame of 128 cycles
 
@@ -256,21 +259,21 @@ else is an event: a pointer moving to its next page, a note starting, a
 volume table changing, a loop turning, a switch of frame. The frame counts
 down to the next event in X. When the count runs out it takes a held frame:
 the last cut is repeated, no pointer moves, and the frame's time is spent
-obeying one record of two or three bytes. About 185 frames a second are held.
+obeying one record of two or three bytes. About 182 frames a second are held.
 
 ### Memory
 
 - **The mixer's bank** of sideways RAM holds both frames, the tables and the
   event handlers (6 KB), and channel 0's samples (10 KB), which are fast to
   fetch from there.
-- **Five stream banks** hold the 71 KB of event records. A held frame pages
-  one in, reads a record with code that sits at the same addresses in every
-  bank, and pages back.
+- **Five stream banks** hold the 70,000 bytes of event records. A held frame
+  pages one in, reads a record with code that sits at the same addresses in
+  every bank, and pages back.
 - **Main RAM** from the end of the start-up code to `&7FFF` holds the other
   samples. Idle voices read a page of silence kept in the stack page, which
   nothing else uses once the player is running.
-- **A seventh bank** carries the low part of main memory while the loader is
-  still using that memory itself.
+- **A seventh bank** carries the low part of main memory, and the code that
+  plays the pips, while the loader is still using that memory itself.
 
 ## The offline pipeline
 
@@ -284,8 +287,8 @@ sample memory and an event stream, using an exact model of the player.
    way. Bytes the tune never reaches are trimmed.
 2. **Make the pre-scaled copies.** The tune's pad chords need three notes at
    reduced volume but the ordinary frame has two tables. Two extra copies of
-   the pad carry their volume changes baked in, one of them a whole fade-in,
-   and play on the plain voice.
+   the pad carry their volume changes in their bytes, one of them a whole
+   fade-in, and play on the plain voice.
 3. **Compile the song.** The compiler walks the tune row by row, gives each
    note a voice (a table voice if its volume differs from the stored one, the
    fixed-rate voice for a drum), chooses the frame, and runs the model
@@ -299,38 +302,66 @@ sample memory and an event stream, using an exact model of the player.
    boundaries are stalls of up to 2.8 ms, not changes of pitch, and are left
    out of the count.
 5. **Optimise what the mixer reads.** The model gives the address every voice
-   reads in every frame. Against a clean band-limited rendering of the tune,
+   reads in every frame. Against a band-limited rendering of the same notes,
    simulated annealing (`tools/lpopt.py`) adjusts the stored sample bytes,
    the volume-table entries and the sum-to-level map to minimise the error,
    weighted by the measured response of the Electron's speaker and by the
-   ear's sensitivity. This is free at run time.
-6. **Build the disc.** The loader fills the banks, parks the low part of main
-   memory in a spare bank until it has finished using that memory itself,
-   synchronises to the display and jumps in.
+   ear's sensitivity. This costs nothing at run time.
+6. **Build the disc.** The loader fills the banks and parks the low part of
+   main memory in a spare bank until it has finished using that memory
+   itself. The pips follow, and then the start code: it synchronises to the
+   display, fills the stack page with silence and jumps in.
 
 ## How it is checked
 
 - **Against the model.** A cycle-accurate emulator runs the disc for the
-  whole song (`--check`). All 2,735,675 trips fall on the right cycle with
-  the level the model predicts.
-- **Against an independent rendering.** The model's output is compared with a
-  plain Amiga-style rendering of the MOD that shares nothing with the
-  compiler, for loudness over time and for pitch. The quality score alone
-  cannot see a wrong note or a wrong pitch, because its reference follows the
-  compiler's own decisions.
-- **Against the machine.** A recording of an earlier build on a real Electron
-  was aligned with the model: no frame was lost in 163 seconds, and what the
-  model could not explain was within 1.1 dB of the room's noise. The final
-  build had not yet been recorded on a real machine when this was written;
-  reading silence from the stack page is the part least tested there.
+  whole song (`--no-picker --check`). All 2,735,675 trips fall on the right
+  cycle with the level the model predicts. The shipped disc is run the same
+  way with SPACE pressed in the pause after each set of pips in turn
+  (`--check-picker`): each set cuts the tick it should, the player starts on
+  the tick chosen, and again every trip matches.
+- **Against an independent rendering.** The model's output was compared with
+  a plain Amiga-style rendering of the MOD that shares nothing with the
+  compiler, for loudness over time and for pitch. The tools for that are not
+  in this repository.
+- **Against the machine.** An earlier build with optimised bytes was recorded
+  on a real Electron and aligned with the model: no frame was lost in 163
+  seconds, and what the model could not explain was within 1.1 dB of the
+  room's noise. The final build and the pips pass in the emulator. Neither
+  the pips nor the reading of silence from the stack page had been confirmed
+  on a real machine when this was written.
 
 ## Where it stands
 
-The model score is signal against noise and aliasing, measured against a
-band-limited reference of the same passage. The same output stage fed a
-perfect mix scores about 16 dB. The gap belongs to the mixer: it reads the
-nearest stored sample with no interpolation, and the frame has no cycles left
-for better.
+The model score is signal against noise and aliasing: the part of the
+model's output that follows a reference against the part that does not,
+weighted by the measured response of the Electron's speaker and by the ear.
+The reference is a rendering of the same notes at the positions the player
+itself reaches, so the score cannot see a wrong pitch or a wrong note; the
+build prints the pitch error separately. Two references have been used.
+
+| Reference | Shipped bytes | Bytes as computed |
+|---|---|---|
+| Band-limited: the original samples interpolated smoothly | 11.0 dB at 40 to 70 s; 9.9 dB whole tune | 9.8 dB; 8.9 dB |
+| Amiga 500-style: each sample value held flat until the next, as Paula does | 9.7 dB at 40 to 70 s; 8.7 dB whole tune | 8.7 dB; 7.9 dB |
+
+"Bytes as computed" are the compiler's own values at the shipped gain
+(`lpopt.py score` gives the first row's figures for them).
+
+The first is what `--score` prints and what the optimiser minimises. The
+second is the more faithful: it is how the tune sounded on the machine it was
+written for, and the first counts the Amiga's own stair-steps as error. The
+tool that makes the second is not in this repository.
+
+The optimiser's gain, about 1 dB on either reference, is noise shaping. It
+moves error to frequencies that the weighting counts for less and leaves the
+signal as it was. It exists only under the speaker weighting, so it is worth
+as much as the measurement of the speaker and no more.
+
+On the band-limited reference the same output stage fed a perfect mix scores
+about 16 dB at 40 to 70 s. The gap belongs to the mixer: it reads the nearest
+stored sample with no interpolation, and the frame has no cycles left for
+better.
 
 ## Known limits
 
@@ -338,37 +369,64 @@ for better.
   number is closer. The rest are within a few cents.
 - At a busy row boundary several records run back to back and the output
   holds its level for up to 2.8 ms.
+- The kick and the snare are stored band-limited at the mix rate, so the
+  images that an Amiga adds to them between 5.6 and 7 kHz are absent.
 - The pad's fade-in copy is stored at a low rate (0.44 of the pad's) to fit,
   and its bytes are not optimised: `lpopt.py` leaves them as computed.
-- The quality score compares the levels played with an ideal mix of the same
-  notes at the same positions. It cannot see pitch, and it cannot see a
-  wrong decision by the compiler about a note. That is why the build prints the pitch line, and why an independent
-  comparison against a plain Amiga rendering of the MOD is needed after any
-  change to the compiler. The tools for that comparison are not in this
-  repository.
+- A wrong decision by the compiler about a note changes no score. After any
+  change to the compiler the output needs comparing with an independent
+  rendering of the MOD.
 
 ## Building
 
-    python3 tools/lpt3.py                 # electron-lost-patrol-lpt3.ssd
-    python3 tools/lpt3.py --flag 1        # electron-lost-patrol-lpt3-f1.ssd
-    python3 tools/lpt3.py --check         # and run it in the emulator
-    python3 tools/lpt3.py --rows 40 --check
-    python3 tools/lpt3.py --score         # the model's figure
-    python3 tools/lpt3.py --wav           # previews/lost-patrol-lpt3-sim.wav
-    python3 tools/lpt3.py --plain         # without the optimised bytes
+    python3 tools/lpt3.py                        # electron-lost-patrol.ssd
+    python3 tools/lpt3.py --check-picker         # ... run in the emulator, SPACE after each set of pips
+    python3 tools/lpt3.py --no-picker            # no pips: the player starts by itself
+    python3 tools/lpt3.py --no-picker --flag 1   # ... on the other tick
+    python3 tools/lpt3.py --no-picker --check    # ... run in the emulator, every trip against the model
+    python3 tools/lpt3.py --score                # the model's figures (band-limited reference)
+    python3 tools/lpt3.py --wav                  # the model's output: previews/lost-patrol.wav
+    python3 tools/lpt3.py --plain                # with the bytes as computed, not the optimised ones
+    python3 tools/lpt3.py --rows 40 --no-picker --check     # the first 40 rows only: a quick test
 
-Both discs rebuild byte for byte with nothing set in the environment.
-`--rows N` builds the first N rows of the song (a quick test: the disc goes
-to `build/lpt/`). `--check` prints `RESULT: every trip matches the model`
-when it does. Every build prints the notes' pitch error and a count of
+The disc rebuilds byte for byte. Only the first command writes it; every
+other build stays in `build/lpt3/`. `--check` prints
+`RESULT: every trip matches the model` when it does, and `--check-picker`
+prints `RESULT: each choice starts the player on its tick and every trip
+matches the model`. Every build prints the notes' pitch error and a count of
 records; for the whole tune the counts should include `'copy': 2`,
 `'fade': 1` and `'silent': 42`, and no `'muted'` or `'loud'`.
 
-The build takes its samples and tables from `data/lpt3-opt.npz`. `--plain`
-uses the values the compiler computes instead, at a stored gain of 2, and
-combines with the other options; its disc goes to
-`build/lpt/lpt3-plain.ssd`. Setting `LPT_OPT` to another result file builds
-from that (its disc also stays in `build/lpt/`).
+`--plain` uses the values the compiler computes, at a stored gain of 2
+instead of 3 (at 3, without the optimiser, they clip too much).
+`--opt FILE` builds from another result of the optimiser.
+
+Needs Python 3 with numpy, scipy and numba, and
+[beebasm](https://github.com/stardot/beebasm). The emulator checks also need
+the emulator in `clkh/` (see its README: it builds against a fork of Clock
+Signal) and the Electron's MOS, BASIC and a DFS ROM. Paths are taken from the
+environment:
+
+| Variable | Default | What |
+|---|---|---|
+| `BEEBASM` | `~/elite-electron-tools/beebasm` | the assembler |
+| `CLKH` | `clkh/build/clkh` | the emulator |
+| `ELK_ROMS` | `~/elite-electron-roms` | ROMs for the emulator |
+
+Two things a build uses are kept in `data/` so that it needs neither a search
+nor the emulator:
+
+- `data/frames/`: the two frames, as found by the search.
+  `python3 tools/lp128gen.py` makes them again (a few seconds).
+- `data/lpt3-trim.json`: the number of NOPs before the first frame that puts
+  the writes at the right phase after the display sync (27).
+  `--no-picker --check` measures it and writes `build/lpt3/trim.json`, which
+  is used in preference. The pips are aligned to the same sync by `SELPAD`
+  in `tools/lpt.py`; `--check-picker` reports the phase they land on.
+
+The values tuned for this tune are constants at the top of `tools/song.py`
+(stored rates, the pad's loop length) and `tools/lpt2.py` (the pitch
+correction, the rates of the pad's two copies).
 
 ### After a change to the event stream
 
@@ -379,22 +437,21 @@ pitch correction and the optimised bytes are out of date. In order:
 1. Re-tune the pitch. Each pass reads the map, compiles and writes the
    factors it measured back:
 
-       LPT_PMAP=build/lpt3/pmap.json python3 tools/lpt3.py --plain   # two or three times
-       python3 tools/lptune.py
+       rm -f build/lpt3/pmap.json
+       python3 tools/lpt3.py --plain --pmap build/lpt3/pmap.json   # three times
        cp build/lpt3/pmap.json data/lpt3-pmap.json
+       python3 tools/lptune.py
 
    The first pass (no file yet) raises every step by the same 0.92%. The
    passes do not settle exactly, because a corrected step moves the page
    steps a little; the pitch line stops improving after two or three
    (2.6 cents rms here), and any pass from then on will do. `lptune.py`
-   then shows whether a different stored rate for a sample would do better
-   (`RHO` and `LOOP` in `tools/lpt.py`); if one is changed, run the passes
-   again.
+   then shows whether a different stored rate for a sample would do better;
+   if one is changed, run the passes again.
 2. If samples moved or changed length, check what is read:
-   `LPT_TRIM=none LPT_FADER=0 python3 tools/lpcov.py` (untrimmed, the
-   samples fit only without the fade-in copy). `data/lpt3-used.json` holds
-   the bytes to keep of each sample in main RAM; the shipped values are
-   about 64 bytes past the last offset read.
+   `python3 tools/lpcov.py --whole`. `data/lpt3-used.json` holds the bytes
+   to keep of each sample in main RAM; the shipped values are about 64 bytes
+   past the last offset read.
 3. Re-optimise the stored bytes:
 
        python3 tools/lpopt.py log            # the read log and the reference: build/lpopt/log.npz
@@ -402,78 +459,38 @@ pitch correction and the optimised bytes are out of date. In order:
        python3 tools/lpopt.py run --temp 10 --sweeps 1400 --tabs 60 --lt 60
        python3 tools/lpopt.py run --sweeps 12 --lt 3
        python3 tools/lpopt.py score build/lpopt/cur.npz
+       python3 tools/lpt3.py --opt build/lpopt/cur.npz --no-picker --check
        python3 tools/lpopt.py ship           # build/lpopt/cur.npz -> data/lpt3-opt.npz
-       python3 tools/lpt3.py --check
+       python3 tools/lpt3.py
 
    The first `run` is annealing from the computed values and the second is
    descent; each carries on from `build/lpopt/cur.npz`. A 1400-sweep run
-   takes about 12 minutes. The bytes are visited in a random order, so a
+   takes about a quarter of an hour and reaches the shipped figures; 40
+   sweeps (with `--tabs 20 --lt 20`) take a minute and come within 0.1 dB. The bytes are visited in a random order, so a
    second run does not give the same file. `lpopt.py score` with no file
    gives the figures for the computed values at gain 3, and
-   `lpopt.py score data/lpt3-opt.npz` the shipped ones. `LPOPT_OUT` names
-   another folder than `build/lpopt`.
+   `lpopt.py score data/lpt3-opt.npz` the shipped ones.
 
 The optimised file is tied to the layout of the samples, and the build
 refuses one made for another layout. It is not tied to the pitch map: a
 build with a new map and old bytes runs, but scores worse than it should.
 
-Needs Python 3 with numpy, scipy and numba, and
-[beebasm](https://github.com/stardot/beebasm). `--check` also needs the
-emulator in `clkh/` (see its README: it builds against a fork of Clock
-Signal) and the Electron's MOS, BASIC and a DFS ROM. Paths are taken from the
-environment:
-
-| Variable | Default | What |
-|---|---|---|
-| `BEEBASM` | `~/elite-electron-tools/beebasm` | the assembler |
-| `CLKH` | `clkh/build/clkh` | the emulator, for `--check` only |
-| `ELK_ROMS` | `~/elite-electron-roms` | ROMs for the emulator |
-
-Two more things a build uses are kept in `data/` so that it needs neither a
-long search nor the emulator:
-
-- `data/frames/`: the two frames, as found by the search.
-  `python3 tools/lpframes.py` regenerates them (under a minute) by running
-  `tools/lp128gen.py` with these flags, both with `LP128_XCNT=1 LP128_X0=3
-  LP128_STCELL=1 LP128_PBFREE=1 LP128_SPLITCNT=1 LP128_SPLITPA=1`, and drum
-  mode with `LP128_FIXV=2` as well. The flags are described at the top of
-  `lp128gen.py`.
-- `data/trim/lpt3.json`: the number of NOPs before the first frame that puts
-  the writes at the right phase after the display sync (27). `--check`
-  measures it and writes `build/lpt3/trim.json`, which is used in
-  preference.
-
-The values that were tuned for this tune are defaults in the tools and can
-be overridden from the environment:
-
-| Variable | Default | What |
-|---|---|---|
-| `LPT_PRE` | 3 (`--plain`: 2) | the stored samples' gain |
-| `LPT_PITCH` | 1.0092 | the step correction for a note not in the pitch map |
-| `LPT_PMAP` | `data/lpt3-pmap.json` | the pitch map; a file named here is rewritten by each build unless `LPT_PMAP_KEEP` is set |
-| `LPT_RHO` | `1:0.9815,6:1.0315` | stored rates of tonal samples 1 and 6 |
-| `LPT_LOOP` | `3:6508` | the pad's stored loop length, which sets its rate |
-| `LPT_TRIM` | `data/lpt3-used.json` | the bytes kept of each main-RAM sample (`none`: all) |
-| `LPT_COPYR` | 0.45439 | the rate of the pad's pre-scaled copy |
-| `LPT_FADER` | 0.43749 | the rate of the pad's fade-in copy (0: no such copy) |
-
 ## Layout
 
-    tools/lpt3.py       the player: generates the 6502, compiles the song,
-                        writes the disc, checks it
-    tools/lpt2.py       the layer below: the mixer in one bank, the records
-    tools/lpt.py        the layer below that: samples, the compiler's model,
-                        the start block, the emulator run, the score
+    electron-lost-patrol.ssd   the disc
+    tools/lpt3.py       the program: generates the player's 6502, builds the
+                        disc, runs the checks
+    tools/lpt2.py       the compiler: the song as event records, by an exact
+                        model of the player
+    tools/lpt.py        the scaling of the stored bytes, the start code and
+                        the pips, the disc, the emulator run
+    tools/song.py       reads the song and prepares its samples
+    tools/lpref.py      the band-limited reference and the score
+    tools/weight.py     the speaker-and-ear weighting
     tools/lpopt.py      the optimiser of the stored bytes
     tools/lptune.py     which stored rates would put the notes nearest in tune
     tools/lpcov.py      how much of each stored sample the tune reads
     tools/lp128gen.py   the frame search
-    tools/lpframes.py   runs it for the two frames
-    tools/lprt.py       reads the song; the reference the score is measured
-                        against
-    tools/lp128.py      the model's output and score
-    tools/lpref.py      a band-limited reference mix
-    tools/weight.py     the speaker-and-ear weighting
     tools/modfile.py    reads the MOD
     tools/ssd.py        writes DFS disc images
     src/loader.asm      the loader
@@ -481,12 +498,9 @@ be overridden from the environment:
     data/               the frames, the start-up trim, the optimised bytes
                         (lpt3-opt.npz), the pitch map (lpt3-pmap.json) and
                         the sample lengths kept (lpt3-used.json)
+    docs/               the illustrated account
     clkh/               the headless emulator's source
     mods/               the tune
-
-`lpt.py` and `lpt2.py` were earlier versions of the player and still
-describe themselves that way; `lpt3.py` is built on them and is the only
-one that is run.
 
 ## Earlier experiments
 
@@ -498,7 +512,7 @@ two. They are in its history, at commit
 ## Credits
 
 **The music.** The theme from *Lost Patrol* (Ocean, 1990) is by Chris
-Glaister. The MOD is included so that the discs can be rebuilt. The rights to
+Glaister. The MOD is included so that the disc can be rebuilt. The rights to
 it are his and Ocean's successors'.
 
 **Chris Evans (scarybeasts).** This project exists because of his BBC Micro
@@ -514,11 +528,7 @@ It began as an attempt to port that player to the Electron. Taken from him:
 Not taken: his code, and his two central techniques. He builds 147 output
 levels from the three SN76489 tone channels and holds two channels' sample
 positions in VIA timers. The Electron has neither chip, so the output stage
-here (a steady carrier with one cut in each period) is new. His Lost Patrol disc was disassembled late on to see how it
-prepares the samples. It keeps all four channels and every note, resamples the
-one sample that plays faster than his mix rate, and stores the looped pad as
-its loop alone at three quarters level. This player already resampled its
-drums to the mix rate; the pad is stored whole.
+here (a steady carrier with one cut in each period) is new.
 
 **Dmitry_Milk.** His ZX Spectrum beeper engine
 [CORE5](https://github.com/DmitryMilk/CORE5) was read for comparison. Nothing
@@ -528,11 +538,12 @@ machine whose CPU can place an edge anywhere.
 **Tools.** [beebasm](https://github.com/stardot/beebasm) (Rich Talbot-Watkins
 and contributors) assembles everything. Verification runs on Thomas Harte's
 [Clock Signal](https://github.com/TomHarte/CLK), through a headless Electron
-harness. The discs were developed on an ElkSD128 running MMFS.
+harness. The disc was developed on an ElkSD128 running MMFS.
 
 **Stardot.** The forum's collective knowledge of the Electron ULA, right and
 wrong, was the starting point for the hardware experiments behind the output
 scheme.
 
 **Claude.** The design, the code and the analysis were produced with
-Anthropic's Claude (Claude Code), working to my direction and to my ears.
+Anthropic's Claude (Claude Code), working to the direction and the ears of
+the project's owner, from whom many of the key ideas came.

@@ -3,8 +3,9 @@
 clkh runs an Acorn Electron (MOS 1.00) with a Plus 3 and sideways RAM in
 every free ROM slot, on the emulation core of Thomas Harte's
 [Clock Signal](https://github.com/TomHarte/CLK) (CLK), with no window and no
-sound device. `tools/lpt3.py --check` boots the disc on it and reads back
-every write to the ULA's sound registers, with the 2 MHz cycle each landed on.
+sound device. The emulator checks of `tools/lpt3.py` boot the disc on it and
+read back every write to the ULA's sound registers, with the 2 MHz cycle each
+landed on.
 
 This is a copy of a harness written for another project, with two additions
 for this one, both part of its model of the ElkSD128 (`ELKSDLAYOUT`):
