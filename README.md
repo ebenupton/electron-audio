@@ -14,18 +14,17 @@ on an ElkSD128, which has exactly seven free.
 RAM banks it found and loads for about half a minute. Then the screen goes
 dark (screen memory holds samples, so the palette is set to black) and the
 machine plays three pips, pauses for a second, plays three more, pauses, and
-so on round. Only one of the two sets can be heard; the other is silent or
-nearly so. **Press SPACE in the pause after the pips that can be heard**, and
-the tune starts. BREAK stops it.
+so on round. One set is loud and the other quiet. **Press SPACE in the pause
+after the loud pips**, and the tune starts. BREAK stops it.
 
-If no pips can be heard at all, the volume is too low, or the first set to
-play was the silent one: wait for the next.
+If the wrong set is chosen the tune plays very quietly or not at all: press
+BREAK and load again.
 
 The choice is needed because the player cannot tell which of the carrier's
 two ticks is the high one (see below). It cuts one tick in each period; if
-that is the tick which is already low, nothing comes out. Each set of pips
-cuts one of the two ticks, as the player would, so the set that can be heard
-is the choice that plays.
+that is the tick which is already low, almost nothing comes out. Each set of
+pips cuts one of the two ticks, as the player would, so the loud set is the
+choice that plays.
 
 | Result | |
 |---|---|
@@ -34,7 +33,7 @@ is the choice that plays.
 | Pitch error of the tonal notes | 2.6 cents rms; 5% to 95% within ±4.3; worst about 11, on a low bass note |
 | Notes dropped, stuck or too loud | none |
 | Emulator check, whole tune | every trip matches the model |
-| Real machine | an earlier build recorded and matched to the model; this disc not yet confirmed |
+| Real machine | an earlier build recorded and matched to the model; this disc run and heard, not recorded |
 
 "Where it stands" says what the two references are, and "How it is checked"
 what has and has not been tried on a real machine.
@@ -327,9 +326,10 @@ sample memory and an event stream, using an exact model of the player.
 - **Against the machine.** An earlier build with optimised bytes was recorded
   on a real Electron and aligned with the model: no frame was lost in 163
   seconds, and what the model could not explain was within 1.1 dB of the
-  room's noise. The final build and the pips pass in the emulator. Neither
-  the pips nor the reading of silence from the stack page had been confirmed
-  on a real machine when this was written.
+  room's noise. The shipped disc has been run on a real Electron: the pips
+  come as a loud set and a quiet set, and SPACE after the loud set starts the
+  tune. That run was heard, not recorded, so it has not been compared with
+  the model.
 
 ## Where it stands
 

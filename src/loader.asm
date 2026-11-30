@@ -331,7 +331,7 @@ ASSERT tramp_end - tramp <= &30
 .m_curs EQUB 10, 23, 1, 0, 0, 0, 0, 0, 0, 0, 0
 IF SELECT
 .m_main EQUS 13, 10, "Samples", 13, 10, 0
-.m_title EQUS 10, "LOST PATROL: mixed as it plays", 13, 10, "After loading: SPACE after the pips", 13, 10, 10, 0
+.m_title EQUS 10, "LOST PATROL: mixed as it plays", 13, 10, "After loading: SPACE after loud pips", 13, 10, 10, 0
 ELSE
 .m_main EQUS 13, 10, "Samples; then the screen goes dark", 13, 10, 0
 .m_title EQUS 10, "LOST PATROL: mixed as it plays", 13, 10, 10, 0

@@ -99,8 +99,8 @@ pre.tight{font-size:.7rem;padding:.8rem .8rem}
 
 <section>
   <h2>The disc</h2>
-  <p>It needs an Electron with seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for about half a minute. Then the screen goes dark (screen memory holds samples, so the palette is set to black) and the machine plays three pips, pauses for a second, plays three more, pauses, and so on round. Only one of the two sets can be heard; the other is silent or nearly so. <strong>Press SPACE in the pause after the pips that can be heard</strong>, and the tune starts. BREAK stops it.</p>
-  <p>If no pips can be heard at all, the volume is too low, or the first set to play was the silent one: wait for the next. The choice is needed because the player cannot tell which of the carrier's two ticks is the high one, as the next section explains. Each set of pips cuts one of the two ticks, as the player would, so the set that can be heard is the choice that plays.</p>
+  <p>It needs an Electron with seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for about half a minute. Then the screen goes dark (screen memory holds samples, so the palette is set to black) and the machine plays three pips, pauses for a second, plays three more, pauses, and so on round. One set is loud and the other quiet. <strong>Press SPACE in the pause after the loud pips</strong>, and the tune starts. BREAK stops it.</p>
+  <p>If the wrong set is chosen the tune plays very quietly or not at all: press BREAK and load again. The choice is needed because the player cannot tell which of the carrier's two ticks is the high one, as the next section explains. Each set of pips cuts one of the two ticks, as the player would, so the loud set is the choice that plays.</p>
 </section>
 
 <section>
@@ -328,7 +328,7 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
   <ul>
     <li><strong>Against the model.</strong> A cycle-accurate emulator runs the disc for the whole song. All 2,735,675 trips fall on the right cycle with the level the model predicts. The shipped disc is run the same way with SPACE pressed in the pause after each set of pips in turn: each set cuts the tick it should, the player starts on the tick chosen, and again every trip matches.</li>
     <li><strong>Against an independent rendering.</strong> The model's output was compared with a plain Amiga-style rendering of the MOD that shares nothing with the compiler, for loudness over time and for pitch.</li>
-    <li><strong>Against the machine.</strong> An earlier build with optimised bytes was recorded on a real Electron and aligned with the model: no frame was lost in 163 seconds, and what the model could not explain was within 1.1 dB of the room's noise. The final build and the pips pass in the emulator.</li>
+    <li><strong>Against the machine.</strong> An earlier build with optimised bytes was recorded on a real Electron and aligned with the model: no frame was lost in 163 seconds, and what the model could not explain was within 1.1 dB of the room's noise. The shipped disc has been run on a real Electron: the pips come as a loud set and a quiet set, and SPACE after the loud set starts the tune. That run was heard, not recorded.</li>
   </ul>
 </section>
 
@@ -352,7 +352,7 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
   <p>The band-limited reference is the one the optimiser minimises. The Amiga 500-style one is the more faithful: it is how the tune sounded on the machine it was written for, and the first counts the Amiga's own stair-steps as error.</p>
   <p>The optimiser's gain, about 1 dB on either reference, is noise shaping. It moves error to frequencies that the weighting counts for less and leaves the signal as it was. It exists only under the speaker weighting, so it is worth as much as the measurement of the speaker and no more.</p>
   <p>The gap to 16 dB belongs to the mixer: it reads the nearest stored sample with no interpolation, and the frame has no cycles left for better. One low bass note is about 11 cents out, where a single step is 21 cents. At a busy row boundary several records run back to back and the output holds its level for up to 2.8 ms. The kick and the snare are stored band-limited at the mix rate, so the images that an Amiga adds to them between 5.6 and 7 kHz are absent.</p>
-  <p class="note">An earlier build was recorded on a real Electron and matched the model. The final build and the pips pass in the emulator. Neither the pips nor the reading of silence from the stack page had been confirmed on a real machine when this was written.</p>
+  <p class="note">An earlier build was recorded on a real Electron and matched the model. The shipped disc has been run on a real Electron and plays; that run was heard, not recorded, so it has not been compared with the model.</p>
 </section>
 
 <footer>
