@@ -352,7 +352,7 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
   <p>The band-limited reference is the one the optimiser minimises. The Amiga 500-style one is the more faithful: it is how the tune sounded on the machine it was written for, and the first counts the Amiga's own stair-steps as error.</p>
   <p>The optimiser's gain, about 1 dB on either reference, is noise shaping. It moves error to frequencies that the weighting counts for less and leaves the signal as it was. It exists only under the speaker weighting, so it is worth as much as the measurement of the speaker and no more.</p>
   <p>The gap to 16 dB belongs to the mixer: it reads the nearest stored sample with no interpolation, and the frame has no cycles left for better. One low bass note is about 11 cents out, where a single step is 21 cents. At a busy row boundary several records run back to back and the output holds its level for up to 2.8 ms. The kick and the snare are stored band-limited at the mix rate, so the images that an Amiga adds to them between 5.6 and 7 kHz are absent.</p>
-  <p class="note">An earlier build was recorded on a real Electron and matched the model. The shipped disc has been run on a real Electron and plays; that run was heard, not recorded, so it has not been compared with the model.</p>
+  <p class="note">An earlier build was recorded on a real Electron and matched the model. The shipped disc has been run on a real Electron: the picker works and the tune plays. That run was heard and filmed, but has not been compared with the model.</p>
 </section>
 
 <footer>
