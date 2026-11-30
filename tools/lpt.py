@@ -234,6 +234,8 @@ def emulate(path, secs, press=None):
     else:
         cmd += ["boot", "%.3f" % press, "key", "SPACE", "down", "boot", "0.2", "key", "SPACE", "up", "boot", "%.3f" % (secs - press - 0.2)]
     subprocess.run(cmd, env=dict(os.environ, ELKSDLAYOUT="1", ELKSDDFS7="1", SWFILL="rand:7"), capture_output=True)
+    global DIVIDER
+    DIVIDER = [(int(l.split()[0]), int(l.split()[2], 16)) for l in open(log) if l.split()[1] == "6"]     # (the writes to &FE06, for check_picker)
     ev = np.array([(int(l.split()[0]), int(l.split()[2], 16)) for l in open(log) if l.split()[1] == "7"], np.int64)
     os.remove(log)
     return ev[:, 0], ev[:, 1]

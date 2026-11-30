@@ -171,6 +171,10 @@ ORG &0900
     LDA tramp, Y : STA TRAMP, Y
     DEY
     BPL tc
+IF SELECT
+    LDA #0 : STA &FE06           \ the carrier, now: the pips need it (until here the OS's own divider is still loaded,
+    LDA #&32 : STA &FE07         \ which sounds as a tone when the pips switch the sound on), and sound mode
+ENDIF
     LDA good + NBANKS - 1 : STA TRAMP + (t_b1 - tramp) + 1
     LDA good : STA &7F
     JMP TRAMP

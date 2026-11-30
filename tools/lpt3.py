@@ -500,7 +500,12 @@ def check_picker(cp, path, nimg):
     if len(p0) < 7:
         sys.exit("emulator: only %d pips in %d s" % (len(p0), load + 8))
     print("   pips begin at %s s" % ", ".join("%.2f" % (x / 2e6) for x in p0[:7]))
-    ok = True
+    # the pips are cuts in the carrier, so the carrier must be running before the first: &FE06 = 0 and sound mode
+    # (without it they gate whatever tone the OS left in the divider, and both ticks sound alike)
+    d6 = [v for c, v in lpt.DIVIDER if c < p0[0]]
+    m7 = [int(v) for c, v in zip(t7, v7) if c < p0[0]]
+    ok = bool(d6) and d6[-1] == 0 and bool(m7) and m7[-1] == ON
+    print("   before the first pip: &FE06 = %s, &FE07 = %s: %s" % ("&%02X" % d6[-1] if d6 else "unset", "&%02X" % m7[-1] if m7 else "unset", "the carrier is running" if ok else "NO CARRIER"))
     for tick in (0, 1):
         pips = [int(x % 64) for x in p0[3 * tick:3 * tick + 3]]
         press = (p1[3 * tick + 2] + p0[3 * tick + 3]) / 2 / 2e6
