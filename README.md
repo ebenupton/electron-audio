@@ -14,8 +14,8 @@ on an ElkSD128, which has exactly seven free.
 RAM banks it found and loads for about half a minute. Then the screen goes
 dark (screen memory holds samples, so the palette is set to black) and the
 machine plays three pips, pauses for a second, plays three more, pauses, and
-so on round. One set is loud and the other quiet. **Press SPACE in the pause
-after the loud pips**, and the tune starts. BREAK stops it.
+so on round. One set is loud; the other is silent or nearly so. **Press SPACE
+in the pause after the loud pips**, and the tune starts. BREAK stops it.
 
 If the wrong set is chosen the tune plays very quietly or not at all: press
 BREAK and load again.
@@ -326,10 +326,16 @@ sample memory and an event stream, using an exact model of the player.
 - **Against the machine.** An earlier build with optimised bytes was recorded
   on a real Electron and aligned with the model: no frame was lost in 163
   seconds, and what the model could not explain was within 1.1 dB of the
-  room's noise. The shipped disc has been run on a real Electron: the pips
-  come as a loud set and a quiet set, and SPACE after the loud set starts the
-  tune. That run was heard, not recorded, so it has not been compared with
-  the model.
+  room's noise. The final build has been run on a real Electron with an
+  earlier form of the pips: they came as a loud set and a quiet set, and SPACE
+  after the loud set started the tune. That run was heard, not recorded. The
+  quiet set was the wrong tick being heard: a cut starts 5.5 µs before the
+  tick it shortens, and on the wrong tick that start trims the tail of the
+  high tick before it. The player does this identically in every frame, so in
+  the tune it is silent; the first pips cut some periods and not others, so
+  it sounded. The pips now cut every period, starting at the same moment,
+  and differ only in where the cut ends; that form passes in the emulator and
+  had not been heard on a real machine when this was written.
 
 ## Where it stands
 

@@ -495,7 +495,7 @@ def check_picker(cp, path, nimg):
     t = t7[v7 == OFF]
     if len(t) < 100:
         sys.exit("emulator: no pips")
-    brk = np.flatnonzero(np.diff(t) > 100000)       # a pip's cuts come in bursts 1024 cycles apart; pips are 0.1 s apart or more
+    brk = np.flatnonzero(np.diff(t) > 100000)       # pips are 0.1 s apart or more
     p0, p1 = t[np.concatenate([[0], brk + 1])], t[np.concatenate([brk, [len(t) - 1]])]
     if len(p0) < 7:
         sys.exit("emulator: only %d pips in %d s" % (len(p0), load + 8))
@@ -506,6 +506,13 @@ def check_picker(cp, path, nimg):
     m7 = [int(v) for c, v in zip(t7, v7) if c < p0[0]]
     ok = bool(d6) and d6[-1] == 0 and bool(m7) and m7[-1] == ON
     print("   before the first pip: &FE06 = %s, &FE07 = %s: %s" % ("&%02X" % d6[-1] if d6 else "unset", "&%02X" % m7[-1] if m7 else "unset", "the carrier is running" if ok else "NO CARRIER"))
+    # within a pip every carrier period must start its cut at the same moment (on the wrong tick that start trims a
+    # fixed 5.5 us off the high tick before it: if some periods had no cut, the wrong tick would sound as well)
+    for a_, b_ in zip(p0[:6], p1[:6]):
+        q = t[(t >= a_) & (t <= b_)]
+        per = np.unique((q - a_) // 64)
+        ok = ok and len(per) == per[-1] + 1 and set(((q - a_) % 64).tolist()) <= {0, 14}
+    print("   every carrier period of every pip starts a cut at the same phase: %s" % ("yes" if ok else "NO"))
     for tick in (0, 1):
         pips = [int(x % 64) for x in p0[3 * tick:3 * tick + 3]]
         press = (p1[3 * tick + 2] + p0[3 * tick + 3]) / 2 / 2e6

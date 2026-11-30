@@ -42,7 +42,7 @@ BANKSMP = (1, 2)                # channel 0's samples: in the mixer's bank
 BV = 1                          # the voice that fetches from the mixer's bank (channel 0)
 FRAMES = {"A": dict(frame="frame-x23b.json", tab=(2, 3), fix=None),      # the ordinary frame: tables on voices 2 and 3
          "B": dict(frame="frame-drum.json", tab=(0, 2, 3), fix=2)}      # the drum frame: voice 2 at one sample a frame
-SELPAD = 16                     # cycles from the display sync to the first pip: puts tick 0's cuts where the player's are
+SELPAD = 17                     # cycles from the display sync to the first pip: puts tick 0's cuts where the player's are
 
 
 def trim():
@@ -121,10 +121,12 @@ def pickersrc():
     SPACE in a pause starts the player on the tick whose pips came before it.  Each pip follows its own display
     sync, so nothing here is timed to the cycle but the pip itself (32 cycles a carrier period, all of them at
     1 MHz: main RAM and the ULA).  It runs at &0130 in the stack page, which the start code then fills."""
-    pad = "    BIT &70\n" * (SELPAD % 2) + "    NOP\n" * ((SELPAD - 3 * (SELPAD % 2)) // 2)
+    # (waits are PHA : PLA, 7 cycles in 2 bytes: the code must fit in 128 bytes)
+    wait = lambda n: "    PHA : PLA\n" * ((n - 3 * (n % 2)) // 7) + "    BIT &70\n" * (n % 2) + "    NOP\n" * (((n - 3 * (n % 2)) % 7) // 2)
+    assert all((7 * ((n - 3 * (n % 2)) // 7) + 3 * (n % 2) + 2 * (((n - 3 * (n % 2)) % 7) // 2)) == n for n in (SELPAD, 17))
     return """
 ULA_MC = &FE07 : SON = &32 : SOFF = &36
-pol = &7A : offv = &79 : pips = &78
+pol = &7A : endv = &79 : pips = &78
 ORG &0130
 .sel
     LDA #0 : STA pol
@@ -132,23 +134,24 @@ ORG &0130
     LDA #3 : STA pips
 .pip
     JSR vsync
-""" + pad + """    LDA pol : BEQ p0                 \\ (the other tick: 16 cycles later)
-    NOP : NOP : NOP : NOP : NOP : NOP : NOP : BIT &70
-.p0
-    LDA #SOFF : STA offv
+""" + wait(SELPAD) + """    LDA pol : BEQ p0                 \\ (the other tick: 16 cycles later)
+""" + wait(17) + """.p0
+    LDA #SON : STA endv
     LDY #0
     LDX #17
 .per
-    LDA offv : STA ULA_MC            \\ 32 cycles a carrier period (all of this is 1 MHz: main RAM and the ULA)
-    LDA #SON
-    NOP : NOP : NOP : NOP : NOP
-    STA ULA_MC                       \\ the trip ends 16 cycles after it began
-    NOP : NOP
+    LDA #SOFF : STA ULA_MC           \\ EVERY period is cut, starting at the same moment: on the tick that is low this
+    LDA endv : STA ULA_MC            \\ start trims the tail of the high tick before it by a fixed amount, which must not
+    BIT &70                          \\ change from period to period or the wrong tick is heard too.  The cut ends here
+    LDA #SON : STA ULA_MC            \\ (shallow) or here, 16 cycles after it began (deep)
+    NOP : BIT &70
     DEX
     BNE per
-    LDA offv : EOR #(SON EOR SOFF) : STA offv     \\ every 17 periods the cut goes on or off: a 919 Hz tone
+    LDA #SOFF : STA ULA_MC, X        \\ (X = 0: 7 cycles, so this period's cut starts with the others)
+    LDA #SON : STA ULA_MC
+    LDA endv : EOR #(SON EOR SOFF) : STA endv     \\ every 17 periods shallow and deep change over: a 919 Hz tone
     LDX #16
-    NOP : NOP : NOP : NOP : NOP : NOP : NOP : NOP : NOP
+    NOP : BIT &70
     DEY
     BNE per
     DEC pips
@@ -166,6 +169,7 @@ ORG &0130
     JMP go2 + 4
 .selend
 ASSERT selend <= &01F0
+ASSERT selend - sel <= 128
 SAVE "build/lpt3/picker.bin", sel, selend
 """
 
