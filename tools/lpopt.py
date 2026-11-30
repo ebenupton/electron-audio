@@ -1,28 +1,35 @@
 #!/usr/bin/env python3
-"""LPOPT: the tune's stored bytes chosen for the player that will read them.
+"""The optimiser: the tune's stored bytes chosen for the player that will
+read them.
 
-lpt3's compiler knows which byte every voice reads in every frame, which
-table it goes through and what level the sum then picks.  None of that
+The compiler (lpt2.py) knows which byte every voice reads in every frame,
+which table it goes through and what level the sum then picks.  None of that
 depends on the bytes' values, so the values are free: this chooses every
 sample byte, every volume-table entry and the level table to minimise the
-frequency-weighted error of the levels played against the ideal mix
-(lpref's reference), by coordinate descent and simulated annealing on the
+error of the levels played against the reference (lpref.py: a band-limited
+rendering of the same notes at the same positions), weighted by the measured
+speaker and the ear, by simulated annealing and coordinate descent on the
 exact model of the player.
 
-  lpopt.py log                 run the compiler with its read log, make the reference: build/lpopt/log.npz
-  lpopt.py start --pre G       the samples as lpt3 computes them at a stored gain of G: build/lpopt/start.npz
-  lpopt.py run [--sweeps N]    optimise from --start FILE, or build/lpopt/cur.npz, or the log's values; writes cur.npz as it goes
+  lpopt.py log                 compile with the read log and make the reference: build/lpopt/log.npz
+  lpopt.py run [--sweeps N]    optimise from build/lpopt/cur.npz if it is there, else from the computed values;
+                               writes cur.npz as it goes
       --temp T                 simulated annealing from temperature T down to 0 over the sweeps (0: descent only)
       --tabs K, --lt K         the volume tables (the level table) every K sweeps
-  lpopt.py score [FILE]        lpref's score of FILE's levels over several windows (no FILE: the log's, the computed values at gain 3)
+  lpopt.py score [FILE]        the score of FILE's levels over several stretches (no FILE: the computed values at
+                               the shipped gain)
   lpopt.py ship [FILE]         FILE (default cur.npz) stripped to what the build needs: data/lpt3-opt.npz
 
-lpt3.py builds from data/lpt3-opt.npz unless it is given --plain; to build
-from another result, LPT_OPT=build/lpopt/cur.npz python3 tools/lpt3.py --check
+The README gives the whole procedure.  lpt3.py builds from data/lpt3-opt.npz;
+lpt3.py --opt build/lpopt/cur.npz builds from a result not yet shipped.
 
 The bytes chosen are those of the samples and of the pad's pre-scaled copy.
-The pad's second copy (the one with the fade-in baked in) is not among them:
-it keeps the values lpt3 computes.
+The pad's second copy (the one with the fade-in in its bytes) is not among
+them: it keeps the values the compiler computes.
+
+What this cannot do: the gain it finds is a reshaping of the error towards
+frequencies the weighting counts for less, so it is only as good as the
+speaker's measured response.
 """
 import argparse, os, sys, time
 import numpy as np
@@ -30,55 +37,34 @@ from numba import njit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
-OUT = os.environ.get("LPOPT_OUT") or os.path.join(ROOT, "build", "lpopt")      # (LPOPT_OUT: another folder for the log and the results)
-sys.path.insert(0, HERE)
+OUT = os.path.join(ROOT, "build", "lpopt")
 FS, T, NL = 62500.0, 4, 15
 R = 20                                  # the weighting filter is 2R + 1 taps at the frame rate
 FLOOR = 0.01                            # the least weight any frequency has, as a fraction of the greatest
-NAME = "cur"
-
-
-def compiled(log, pre=None):
-    """lpt3's compiler run on the whole song with the values it computes (no optimised file), at lpt.py's stored gain (3) or pre."""
-    import lpt3, lpt
-    lpt3.OPT, lpt3.LOG = None, log
-    if pre:
-        lpt.Opt.pre = pre
-    os.makedirs(lpt3.OUT, exist_ok=True)
-    pl = lpt3.Player()
-    code, sym = lpt3.assemble(pl, lpt.trim("lpt3"))
-    return pl, lpt3.Compiler(pl, sym)
-
-
-def makestart(pre):
-    pl, cp = compiled(False, pre)
-    np.savez_compressed(os.path.join(OUT, "start.npz"), M=cp.M, TAB=np.array(cp.tabdata), LT=np.array(cp.LT))
-    print("start: the samples at gain %g, %d tables: build/lpopt/start.npz" % (pre, len(cp.tabdata)))
+SPAN = 2                                # descent tries each byte this far either side of its value
+CUR = os.path.join(OUT, "cur.npz")
 
 
 def ship(path):
     z = np.load(path)
-    dst = os.path.join(ROOT, "data", "lpt3-opt.npz")
-    np.savez_compressed(dst, M=z["M"], TAB=z["TAB"], LT=z["LT"][:125])
+    np.savez_compressed(os.path.join(ROOT, "data", "lpt3-opt.npz"), M=z["M"], TAB=z["TAB"], LT=z["LT"][:125])
     print("wrote data/lpt3-opt.npz")
 
 
 def makelog():
-    import lpt3, lpt, lprt, lpref           # (lpt3 first: it sets the frame generator's options before that is loaded)
-    pl, cp = compiled(True)
+    import lpt3, lpref
+    pl, sym, cp = lpt3.compile_song(log=True)       # (the values the compiler computes, at the shipped gain)
     nf = cp.nf
-    lpref._up.clear()
-    u = lpref.ideal8(cp.sg, cp.C, cp.plog, cp.meta, 0, nf) * lpt.KV
-    x = lprt.clipcurve(u, cp.C).astype(np.float32)
+    x = lpref.reference(cp, 0, nf).astype(np.float32)
     opt = np.zeros(65536, bool)
     for si in list(cp.info.values()) + list(cp.binfo.values()) + [cp.copy]:
         opt[si["base"]:si["base"] + si["n"]] = True
     slip = np.zeros((3, NL), np.int8)
     for i, m in enumerate("AB"):
-        for j in pl.modes[m].slip:
+        for j in pl.frames[m].slip:
             slip[i + 1, j] = 1
     np.savez(os.path.join(OUT, "log.npz"), alog=cp.alog[:nf], tlog=cp.tlog[:nf], heldf=cp.heldf[:nf], svcf=cp.svcf[:nf],
-             lev=cp.lev[:nf], x=x, M=cp.M, TAB=np.array(cp.tabdata), LT=np.array(cp.LT), opt=opt, slip=slip, pre=lpt.Opt.pre)
+             lev=cp.lev[:nf], x=x, M=cp.M, TAB=np.array(cp.tabdata), LT=np.array(cp.LT), opt=opt, slip=slip)
     print("log: %d frames, %d of them held; %d sample bytes to choose; %d tables" % (nf, int(cp.heldf[:nf].sum()), int(opt.sum()), len(cp.tabdata)))
 
 
@@ -351,20 +337,15 @@ class State:
             c = np.corrcoef(z["lev"][self.f0:], t[self.f0:])[0, 1]
             if best is None or c > best[0]:
                 best = (c, d, t)
-        self.d, self.tgt = best[1], best[2]
-        if cur is not None and "tgt" in cur.files:
-            self.tgt = cur["tgt"]
+        self.tgt = best[2]
         self.reset_error()
         # the reads of each byte
         flat = self.A.reshape(-1)
         ordr = np.argsort(flat, kind="stable")
         self.rdn = (ordr // 4).astype(np.int64)
         cnt = np.bincount(flat, minlength=65536)
-        cnt[~self.opt] = 0
-        full = np.concatenate([[0], np.cumsum(np.bincount(flat, minlength=65536))])
-        self.ptr0 = full
-        self.ptr = full.copy()
-        self.addrs = np.flatnonzero(self.opt & (np.bincount(flat, minlength=65536) > 0)).astype(np.int64)
+        self.ptr = np.concatenate([[0], np.cumsum(cnt)])
+        self.addrs = np.flatnonzero(self.opt & (cnt > 0)).astype(np.int64)
         self.df = np.zeros(nf + 8, np.int64)
         self.dv = np.zeros(nf + 8, np.float64)
 
@@ -392,52 +373,16 @@ class State:
         self.w = np.convolve(self.e, self.r, "same")
         return float(self.e @ self.w)
 
-    def refit(self, J=10):
-        """The score takes out any linear response between the reference and the output, so the target may be any
-        linear filter of the reference: here the weighted least-squares fit of the levels on the reference at the
-        ticks around each frame (2J + 1 of them) and a constant."""
-        from scipy import signal
-        lev = self.levels().astype(np.float64)
-        h = np.fft.irfft(np.sqrt(np.maximum(np.fft.rfft(np.fft.ifftshift(np.pad(self.r, (0, 4096 - len(self.r)))), 4096).real, 0)))
-        h = np.concatenate([h[-R:], h[:R + 1]])
-        n = self.nf
-        cols = []
-        xs = np.concatenate([np.zeros(J), self.x.astype(np.float64), np.zeros(J + T)])
-        for j in range(-J, J + 1):
-            cols.append(xs[J + j:J + j + n * T:T][:n])
-        cols.append(np.ones(n))
-        X = np.stack(cols, axis=1)
-        X[:self.f0] = 0
-        lev[:self.f0] = 0
-        Xf = np.stack([np.convolve(X[:, i], h, "same") for i in range(X.shape[1])], axis=1)
-        yf = np.convolve(lev, h, "same")
-        g, *_ = np.linalg.lstsq(Xf, yf, rcond=None)
-        # (least squares shrinks the gain towards the noisy side, and a smaller target is easier to hit for no real
-        # gain: the fit keeps its shape but is scaled back to the nominal target's weighted power)
-        nom = 7.0 - (self.x[self.d::T][:n].astype(np.float64) - 0.5) / 0.47 * 7.0
-        nom[:self.f0] = 0
-        pw = lambda v: float(np.sum(np.convolve(v - v[self.f0:].mean() * (np.arange(n) >= self.f0), h, "same") ** 2))
-        t = X[:, :-1] @ g[:-1]
-        g[:-1] *= np.sqrt(pw(nom) / pw(t))
-        self.tgt = X @ g
-        self.tgt += (lev[self.f0:].mean() - self.tgt[self.f0:].mean())
-        self.tgt[:self.f0] = 0
-        return self.reset_error(), g
-
-    def save(self, name=None):
-        name = name or NAME + ".npz"
+    def save(self):
         M = self.z["M"].copy()
         M[self.opt] = (2 * self.B[self.opt]).astype(np.uint8)
         TAB = np.zeros((self.TAB.shape[0], 64), np.uint8)
         TAB[:, 0::2] = 2 * self.TAB
-        np.savez(os.path.join(OUT, name), M=M, TAB=TAB, LT=self.LT[:125], lev=self.levels(), tgt=self.tgt)
+        np.savez(CUR, M=M, TAB=TAB, LT=self.LT[:125])
 
     def score(self, windows=((40, 30), (5, 20), (100, 30), (0, 170))):
         import lpref
-        lev = self.levels()
-        y = np.zeros(self.nf * T, np.float32)
-        y[0::T] = (16 - 0.7 - lev) / 16.0
-        y[2::T] = 1.0
+        y = lpref.ticks(self.levels()).astype(np.float32)
         out = []
         for a, n in windows:
             i0, i1 = int(a * FS), int((a + n) * FS)
@@ -445,9 +390,8 @@ class State:
         return out
 
 
-def run(sweeps, span, tabs_every, temp=0.0, refit=0, lt=0):
-    cp = os.path.join(OUT, NAME + ".npz")
-    st = State(np.load(START) if START else (np.load(cp) if os.path.exists(cp) else None))
+def run(sweeps, tabs_every, temp=0.0, lt=0):
+    st = State(np.load(CUR) if os.path.exists(CUR) else None)
     E0 = st.reset_error()
     print("frames %d; weighted error %.0f; %s" % (st.nf, E0, st.score(((40, 30), (0, 170)))), flush=True)
     rng = np.random.default_rng(int(time.time()))
@@ -460,7 +404,7 @@ def run(sweeps, span, tabs_every, temp=0.0, refit=0, lt=0):
         if tmp > 0:
             dE, n = anneal_bytes(order, st.ptr, st.rdn, *args(), tmp, int(rng.integers(1 << 30)))
         else:
-            dE, n = sweep_bytes(order, st.ptr, st.rdn, *args(), span)
+            dE, n = sweep_bytes(order, st.ptr, st.rdn, *args(), SPAN)
         msg = "sweep %d (temp %.1f): %d bytes, %+.0f" % (it, tmp, n, dE)
         if tabs_every and it % tabs_every == tabs_every - 1:
             dT, nt = sweep_tabs(*args(), lst)
@@ -468,14 +412,11 @@ def run(sweeps, span, tabs_every, temp=0.0, refit=0, lt=0):
         if lt and it % lt == lt - 1:
             dL, nl = sweep_lt(st.LT, st.slip, st.svc, st.fs, st.fe, st.kc, st.e, st.w, st.r, st.RR, st.df, st.dv, lst)
             msg += "; %d level-table entries, %+.0f" % (nl, dL)
-        if refit and it % refit == refit - 1:
-            Er, g = st.refit()
-            msg += "; refit -> %.0f" % Er
         E = float(st.e @ st.w)
         if it % 10 == 9 or it == sweeps - 1 or sweeps <= 12:
             print("%s; error %.0f; %.0f s" % (msg, E, time.time() - t0), flush=True)
             st.save()
-        if tmp == 0 and n == 0 and not refit:
+        if tmp == 0 and n == 0:
             break
     Ex = st.reset_error()
     st.save()
@@ -487,29 +428,19 @@ def run(sweeps, span, tabs_every, temp=0.0, refit=0, lt=0):
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["log", "start", "run", "score", "ship"])
+    ap.add_argument("cmd", choices=["log", "run", "score", "ship"])
     ap.add_argument("file", nargs="?")
     ap.add_argument("--sweeps", type=int, default=12)
-    ap.add_argument("--span", type=int, default=2)
-    ap.add_argument("--tabs", type=int, default=3)
     ap.add_argument("--temp", type=float, default=0.0)
-    ap.add_argument("--refit", type=int, default=0)
+    ap.add_argument("--tabs", type=int, default=3)
     ap.add_argument("--lt", type=int, default=0)
-    ap.add_argument("--name", default="cur")
-    ap.add_argument("--start", default="")
-    ap.add_argument("--floor", type=float, default=0.01)
-    ap.add_argument("--taps", type=int, default=20)
-    ap.add_argument("--pre", type=float, default=3.0)
     a = ap.parse_args()
-    NAME, START, FLOOR, R = a.name, a.start, a.floor, a.taps
     if a.cmd == "log":
         makelog()
     elif a.cmd == "run":
-        run(a.sweeps, a.span, a.tabs, a.temp, a.refit, a.lt)
-    elif a.cmd == "start":
-        makestart(a.pre)
+        run(a.sweeps, a.tabs, a.temp, a.lt)
     elif a.cmd == "ship":
-        ship(a.file or os.path.join(OUT, NAME + ".npz"))
+        ship(a.file or CUR)
     else:
         st = State(np.load(a.file) if a.file else None)
         for s in st.score():

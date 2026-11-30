@@ -9,14 +9,14 @@
 \ each read placed so that whether the flag is already set tells it one more
 \ bit of how late it is (8, 4, 2, 1 cycles), and takes that out.
 \
-\ Not assembled by itself: tools/lpt.py (startblock) and tools/carload.py put
-\ their own entry code in front and define
+\ Not assembled by itself: tools/lpt.py (startblock) puts its entry code in
+\ front and defines
 \
 \   ULA_ST = &FE00 : ULA_PG = &FE05 : ROMSEL = &F4 : vclr = &7D : VLONG = 39944
 \
 \ (vclr: a zero-page byte for the value that clears the flag; VLONG makes the
 \ time from one read to the next a frame, 40000 cycles, less k: see VSTEP).
-\ They also change the SKIP before .vsync until no delay loop crosses a page.
+\ It also changes the SKIP before .vsync until no delay loop crosses a page.
 \ Uses A, X and Y.
 \ ============================================================================
 

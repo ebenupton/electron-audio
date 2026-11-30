@@ -6,20 +6,27 @@
 \ copies it into its bank and checks the copy by a sum.  Image 0 is the
 \ mixer's bank: it is given the number of the first stream bank.  The others
 \ are stream banks: each is given the mixer's bank number wherever a handler
-\ pages back to it (the table in lpt2load_tab.asm), and the number of the next
+\ pages back to it (the table in loader_tab.asm), and the number of the next
 \ stream bank as its BANK record's argument.  The last bank also holds main
 \ RAM from &0200 (the start code, then samples), parked there because the
 \ filing system needs low memory until the last file is in.
 \
 \ Then LTM (the rest of the samples) is loaded where it lives, the palette is
 \ set to black (the samples are in screen memory) and, with interrupts off
-\ for good, a routine at &0100 copies the parked pages down and jumps to the
-\ start code at &0200: the display sync (vsync.asm), then the player at &8000.
+\ for good, a routine at &0100 copies the parked pages down.
 \
-\ Assembled by tools/lpt3.py, which writes the two included files.
+\ With SELECT = 0 it then jumps to the start code at &0200: the display sync
+\ (vsync.asm), then the player at &8000.  With SELECT = 1 (the shipped disc)
+\ it first copies the picker (tools/lpt.py, pickersrc) from the page below
+\ the parked memory to &0130 and jumps there: pips on each of the carrier's
+\ two ticks in turn, until SPACE says which can be heard, and then the start
+\ code.  The picker is not part of this file because this file must end
+\ below &0D00.
+\
+\ Assembled by tools/lpt.py (disc), which writes the two included files.
 \ ============================================================================
 
-INCLUDE "build/lpt/lpt2load_cfg.asm"    \ NBANKS, BTAB, PARK (in the last bank: main RAM from &0200), NPARK (pages)
+INCLUDE "build/lpt3/loader_cfg.asm"     \ NBANKS, PARK (in the last bank: main RAM from PARKTO), NPARK (pages), SBANK, BARG, NFIX, SELECT, SELLEN
 
 OSWRCH = &FFEE
 OSCLI  = &FFF7
@@ -168,7 +175,7 @@ ORG &0900
     LDA good : STA &7F
     JMP TRAMP
 
-\ runs at TRAMP: main RAM from &0200 (the start code, then samples) out of the last bank, then the start code
+\ runs at TRAMP: main RAM from &0200 (the start code, then samples) out of the last bank, then the picker or the start code
 .tramp
     LDA #12 : STA ULA_PG
 .t_b1
@@ -185,8 +192,19 @@ ORG &0900
     INC TRAMP + (t_d - tramp) + 2
     DEX
     BNE t_s
+IF SELECT
+    LDY #SELLEN - 1      \ the picker, from the page below the parked memory
+.t_c
+    LDA PARK - 256, Y
+    STA &0130, Y
+    DEY
+    BPL t_c
+    JMP &0130            \ ... which ends in the start code
+ELSE
     JMP PARKTO
+ENDIF
 .tramp_end
+ASSERT tramp_end - tramp <= &30
 
 \ page bank X (through 12, as the ULA needs from the internal ROMs)
 .page
@@ -307,16 +325,21 @@ ORG &0900
 .cmdb EQUS "LOAD LTB0 2000", 13
 .cmdm EQUS "LOAD LTM", 13
 .m_curs EQUB 10, 23, 1, 0, 0, 0, 0, 0, 0, 0, 0
+IF SELECT
+.m_main EQUS 13, 10, "Samples", 13, 10, 0
+.m_title EQUS 10, "LOST PATROL: mixed as it plays", 13, 10, "After loading: SPACE after the pips", 13, 10, 10, 0
+ELSE
 .m_main EQUS 13, 10, "Samples; then the screen goes dark", 13, 10, 0
 .m_title EQUS 10, "LOST PATROL: mixed as it plays", 13, 10, 10, 0
+ENDIF
 .m_ram EQUS "RAM banks: ", 0
 .m_few EQUS 13, 10, "NOT ENOUGH (need ", '0' + NBANKS, ")", 13, 10, 0
 .m_load EQUS 13, 10, "Loading ", 0
 .m_bad EQUS " BAD BANK", 13, 10, 0
-INCLUDE "build/lpt/lpt2load_tab.asm"
+INCLUDE "build/lpt3/loader_tab.asm"
 .cand SKIP 16
 .good SKIP 16
 .end
 PRINT "LTLOAD", ~start, "-", ~end
 ASSERT end <= &0D00
-SAVE "build/lpt/lpt2load.bin", start, end
+SAVE "build/lpt3/loader.bin", start, end

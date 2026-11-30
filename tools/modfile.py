@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read a 4-channel Amiga MOD: its samples, and its rows in play order.
 
 Only what Lost Patrol needs is understood: notes, sample numbers, set volume

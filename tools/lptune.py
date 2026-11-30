@@ -1,39 +1,34 @@
 #!/usr/bin/env python3
-"""LPTUNE: which stored rates would put the tune's notes nearest to whole steps.
+"""Which stored rates would put the tune's notes nearest to whole steps.
 
 A voice steps a whole number of 256ths of a stored byte each frame, so a note
 is in tune only as far as its ideal step, raised to make up for the held
-frames in its life, is near a whole number.  From one run of lpt3's compiler
+frames in its life, is near a whole number.  From one run of the compiler
 this prints, for each tonal sample, the pitch error as built and the
 multipliers of its stored rate that would give the least error with the held
 frames as they are now (rms and worst, in cents, weighted by each note's
 length and volume), with what each would cost in bytes.
 
 A multiplier near 1.00000 at the head of a sample's list means there is
-nothing to gain.  Otherwise put the new rate in lpt.py (RHO, or LOOP for the
-pad, whose rate is set by its stored loop's length), run the pitch-map passes
-again (see the README) and then this again: changing a rate moves the page
-steps, and so the held frames.
+nothing to gain.  Otherwise put the new rate in song.py (Cfg.rho, or
+Cfg.looplen for the pad, whose rate is set by its stored loop's length), run
+the pitch-map passes again (see the README) and then this again: changing a
+rate moves the page steps, and so the held frames.
 
   lptune.py
 """
-import collections, os, sys
+import collections
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lpt3, lpt
 
 
 def main():
-    os.makedirs(lpt3.OUT, exist_ok=True)
-    pl = lpt3.Player()
-    code, sym = lpt3.assemble(pl, lpt.trim("lpt3"))
-    cp = lpt3.Compiler(pl, sym)             # (the stored bytes' values do not matter here: the computed ones)
-    pm, line = cp.pitchmap()
-    print(line)
-    print("free: main RAM %d bytes, the mixer's bank %d" % (cp.free_main, 0xC000 - cp.sym["SMPB"] - cp.used2))
+    pl, sym, cp = lpt3.compile_song()       # (the stored bytes' values do not matter here: the computed ones)
+    print(cp.pitchmap()[1])
+    print("free: main RAM %d bytes, the mixer's bank %d" % (cp.free_main, 0xC000 - sym["SMPB"] - len(cp.bmem)))
     by = collections.defaultdict(list)
-    for (r, ch, s, st, ex, h, n, vol, e, fs) in cp.perr:
+    for (r, ch, s, st, ex, h, n, vol, e) in cp.perr:
         if s in lpt.DRUMS or st >= 256 or vol == 0:
             continue
         by[s].append((ex / (1 - h), n * vol, e))

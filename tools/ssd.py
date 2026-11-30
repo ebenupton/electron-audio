@@ -1,9 +1,8 @@
-#!/usr/bin/env python3
-"""Write a DFS .ssd: ssd.py OUT.ssd TITLE BOOTOPT  NAME:LOAD:EXEC:HOSTFILE ..."""
-import sys
+"""Writes a DFS disc image (.ssd)."""
 
 
 def make(out, title, boot, files):
+    """files: [(name, load address, execution address, bytes)]; boot: the *OPT 4 value.  Returns the sectors used."""
     img = bytearray(200 * 1024)
     sector = 2
     cat0, cat1 = bytearray(256), bytearray(256)
@@ -28,11 +27,3 @@ def make(out, title, boot, files):
     open(out, "wb").write(bytes(img[:sector * 256]))
     return sector
 
-
-if __name__ == "__main__":
-    out, title, boot = sys.argv[1], sys.argv[2], int(sys.argv[3])
-    files = []
-    for spec in sys.argv[4:]:
-        name, load, exe, host = spec.split(":", 3)
-        files.append((name, int(load, 16), int(exe, 16), open(host, "rb").read()))
-    print("%s: %d sectors" % (out, make(out, title, boot, files)))
