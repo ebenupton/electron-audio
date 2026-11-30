@@ -99,7 +99,7 @@ pre.tight{font-size:.7rem;padding:.8rem .8rem}
 
 <section>
   <h2>The disc</h2>
-  <p>It needs an Electron with seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for about half a minute. Then the screen goes dark (screen memory holds samples, so the palette is set to black) and the machine plays three pips, pauses for a second, plays three more, pauses, and so on round. One set is loud; the other is silent or nearly so. <strong>Press SPACE in the pause after the loud pips</strong>, and the tune starts. BREAK stops it.</p>
+  <p>It needs an Electron with seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for about half a minute. Then the screen goes dark (screen memory holds samples, so the palette is set to black) and the machine plays three pips, pauses for a second, plays three more, pauses, and so on round. One set is loud; the other is no more than faint clicks. <strong>Press SPACE in the pause after the loud pips</strong>, and the tune starts. BREAK stops it.</p>
   <p>If the wrong set is chosen the tune plays very quietly or not at all: press BREAK and load again. The choice is needed because the player cannot tell which of the carrier's two ticks is the high one, as the next section explains. Each set of pips cuts one of the two ticks, as the player would, so the loud set is the choice that plays.</p>
 </section>
 
@@ -328,7 +328,7 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
   <ul>
     <li><strong>Against the model.</strong> A cycle-accurate emulator runs the disc for the whole song. All 2,735,675 trips fall on the right cycle with the level the model predicts. The shipped disc is run the same way with SPACE pressed in the pause after each set of pips in turn: each set cuts the tick it should, the player starts on the tick chosen, and again every trip matches.</li>
     <li><strong>Against an independent rendering.</strong> The model's output was compared with a plain Amiga-style rendering of the MOD that shares nothing with the compiler, for loudness over time and for pitch.</li>
-    <li><strong>Against the machine.</strong> An earlier build with optimised bytes was recorded on a real Electron and aligned with the model: no frame was lost in 163 seconds, and what the model could not explain was within 1.1 dB of the room's noise. The final build has been run on a real Electron with an earlier form of the pips: a loud set and a quiet set, and SPACE after the loud set started the tune. That run was heard, not recorded. The pips have since been changed so that the wrong tick should be silent; that form passes in the emulator.</li>
+    <li><strong>Against the machine.</strong> An earlier build with optimised bytes was recorded on a real Electron and aligned with the model: no frame was lost in 163 seconds, and what the model could not explain was within 1.1 dB of the room's noise. The final build, as shipped, has been run on a real Electron: one set of pips is loud, the other is no more than faint clicks, and SPACE after the loud set starts the tune. That run was heard and filmed, not measured against the model.</li>
   </ul>
 </section>
 
