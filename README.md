@@ -11,7 +11,7 @@ It needs seven 16K banks of sideways RAM.
 |---|---|
 | Output | 15 levels, 1 µs apart, on a 31.25 kHz carrier |
 | Mixer | four voices in 128 cycles |
-| Signal over error against an Amiga 500 reference, whole tune | 10.2 dB weighted, 11.0 dB flat |
+| Signal over error against an Amiga 500 reference, whole tune | 10.2 dB weighted, 11.3 dB flat |
 | Pitch error of the tonal notes | 2.6 cents rms; worst 11.4 |
 | Emulator, whole tune | all 2,735,675 trips match the model |
 
@@ -238,8 +238,9 @@ leaves for an event plays one level up, and the model knows it.
 
 The compiler is an exact model of the player.
 
-1. **Samples** (`song.py`). Each is high-passed at 300 Hz, below which the
-   speaker gives little, and resampled. Drums are stored at the mix rate.
+1. **Samples** (`song.py`). Each is high-passed at 450 Hz, below which the
+   speaker gives little, and the bass at 300 Hz, which keeps its tail above
+   the level steps. Each is then resampled. Drums are stored at the mix rate.
    Tonal samples are stored at rates that put the tune's notes near whole
    steps. Bytes the tune never reads are dropped.
 2. **Copies.** The pad's chords need three reduced volumes and the ordinary
@@ -259,7 +260,7 @@ The compiler is an exact model of the player.
    weighted by the Electron's measured response and the ear, and normalised
    passage by passage so that the quiet opening counts. A hard trust region
    holds every byte within two steps of its computed value and every 16
-   bytes within 0.25 dB of their computed energy. 18.3% of the bytes move.
+   bytes within 0.25 dB of their computed energy. 13.9% of the bytes move.
 6. **Disc** (`common.py`, `src/loader.asm`). The loader finds the banks,
    fills and checksums them, and hands over to the pips and the start code.
 
@@ -282,10 +283,10 @@ the model's departure from it, frame by frame, in dB.
 
 | | Whole tune | 0 to 10 s | 40 to 70 s |
 |---|---|---|---|
-| Shipped bytes, weighted | 10.19 | 5.13 | 9.76 |
-| Shipped bytes, flat 300 to 6000 Hz | 11.03 | 6.61 | 10.49 |
-| Bytes as computed, weighted | 9.93 | 4.87 | 9.42 |
-| Bytes as computed, flat | 10.98 | 6.52 | 10.42 |
+| Shipped bytes, weighted | 10.23 | 4.94 | 10.41 |
+| Shipped bytes, flat 300 to 6000 Hz | 11.26 | 6.40 | 11.23 |
+| Bytes as computed, weighted | 9.95 | 4.70 | 9.98 |
+| Bytes as computed, flat | 11.17 | 6.30 | 11.08 |
 
 The reference follows the player's own positions, so these figures cannot
 see a wrong pitch, a late note or a dropped one; the build prints pitch
@@ -298,7 +299,7 @@ one microphone position.
 - The tune plays once: the last stream bank is not chained back to the first.
   The player then crashes with the carrier uncut, which is silence.
 - The mixer reads the nearest stored sample, with no interpolation.
-- The level table clips: levels 0 and 14 take 4.5% and 4.7% of frames.
+- The level table clips: levels 0 and 14 take 1.1% and 1.2% of frames.
 - At a busy row up to 21 held frames run together and the output holds for
   1.3 ms.
 - Volumes 55, 39 and 23 are played as 56, 40 and 24 to save tables.

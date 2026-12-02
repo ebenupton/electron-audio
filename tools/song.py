@@ -1,7 +1,9 @@
 """The song: the MOD's samples prepared for the player, and its rows.
 
-Each sample is high-passed at HP (below it the speaker gives little, and the
-bass would take most of the range), scaled, and resampled to its stored rate:
+Each sample is high-passed (below 450 Hz the speaker gives little, and low
+frequencies would take most of the range; the bass keeps more, down to
+300 Hz, or its tail sinks into the level steps), scaled, and resampled to its
+stored rate:
 
   drums          the mix rate, so a note steps exactly one stored byte a frame
   tonal samples  RHO times their own rate, chosen so that the tune's notes
@@ -27,7 +29,8 @@ RHO = {1: 0.9815, 6: 1.0315}             # stored samples per original sample, f
 LOOPLEN = {3: 6508}          # the pad's stored loop, bytes
 TAIL = 1200                  # frames of a loop's start kept after its end
 VOLMERGE = {55: 56, 39: 40, 23: 24}      # volumes played as their neighbours: fewer volume tables
-HP = 300.0                   # the high-pass, Hz at a sample's median pitch
+HP = 450.0                   # the high-pass, Hz at a sample's median pitch
+HP_OF = {1: 300.0}           # the bass sample's
 
 
 def resample(x, rho):
@@ -65,13 +68,13 @@ def song():
     for c in range(4):
         close(c, len(rows) * speed * 0.02)
     maxstep = {s: PAULA / min(ps) / FM for s, ps in periods.items()}
-    # the bass taken out of each sample, then all scaled up to the range
+    # the low frequencies taken out of each sample, then all scaled up to the range
     data = {}
     for s in sorted(samples):
         d = samples[s]["data"].astype(float) / 128.0
         loop = samples[s]["loop"]
         if s in periods:
-            sos = signal.butter(2, HP, "high", fs=PAULA / float(np.median(sorted(periods[s]))), output="sos")
+            sos = signal.butter(2, HP_OF.get(s, HP), "high", fs=PAULA / float(np.median(sorted(periods[s]))), output="sos")
             if loop:
                 ls, ll = loop
                 f = signal.sosfiltfilt(sos, np.concatenate([d[:ls]] + [d[ls:ls + ll]] * 6))
