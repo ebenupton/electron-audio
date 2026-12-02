@@ -1,23 +1,11 @@
-"""What the player's build stands on: its constants, the stored bytes'
-scaling, the start code, the disc, the emulator run.
-
-lpt3.py is the program.  It generates the player's 6502 and drives the build;
-lpt2.py compiles the song.  Both use this file:
-
-  scale(), voltable(), leveltab()   a 7-bit stored sample -> the byte a voice
-                                    adds; a volume table; sum -> level
-  Seq                               straight-line code with its cycle count
-  startblock()                      the last code run before the player: the
-                                    display sync, the stack page filled with
-                                    silence, and (on the shipped disc) the
-                                    pips that let the listener pick the tick
-  disc()                            the bank images, the loader, the .ssd
-  emulate()                         the disc run in clkh; the ULA writes
+"""What the build stands on: the player's constants, the stored bytes'
+scaling, straight-line code with its cycle count, the start code and the
+pips, the disc, the emulator run.
 """
 import json, os, re, subprocess, sys
 import numpy as np
 
-import lp128gen as G
+import framesearch as G
 import ssd
 from song import FS
 
@@ -31,6 +19,7 @@ ROMS = os.environ.get("ELK_ROMS", os.path.expanduser("~/elite-electron-roms"))
 
 ON, OFF = 0x32, 0x36            # &FE07: sound mode, and the mode a trip visits
 NL = 15                         # output levels
+GAIN = 3.0                      # the stored bytes' gain: a voice clips at a third of full scale
 F = 128                         # cycles a frame
 MAIN0, MAIN1 = 0x0400, 0x8000   # main RAM's samples: from the end of the start code (below MAIN0) to MAIN1
 PARK0 = 0x0200                  # main RAM from here to LOSPLIT is carried in the last bank until the loader has finished
@@ -40,25 +29,24 @@ NATIVE = {3: 59}                # the volume a sample is stored at (else 64)
 DRUMS = (2, 4, 5)
 BANKSMP = (1, 2)                # channel 0's samples: in the mixer's bank
 BV = 1                          # the voice that fetches from the mixer's bank (channel 0)
-FRAMES = {"A": dict(frame="frame-x23b.json", tab=(2, 3), fix=None),      # the ordinary frame: tables on voices 2 and 3
-         "B": dict(frame="frame-drum.json", tab=(0, 2, 3), fix=2)}      # the drum frame: voice 2 at one sample a frame
+FRAMES = {"A": dict(frame="ordinary.json", tab=(2, 3), fix=None),        # the ordinary frame: tables on voices 2 and 3
+          "B": dict(frame="drum.json", tab=(0, 2, 3), fix=2)}           # the drum frame: voice 2 at one sample a frame
 SELPAD = 17                     # cycles from the display sync to the first pip: puts tick 0's cuts where the player's are
 
 
 def trim():
     """The NOPs before the first frame that put the writes at the right phase after the display sync:
-    build/lpt3/trim.json if a check has measured it, else the shipped data/lpt3-trim.json."""
-    for f in (os.path.join(OUT, "trim.json"), os.path.join(DATA, "lpt3-trim.json")):
+    build/lpt3/trim.json if a check has measured it, else data/trim.json."""
+    for f in (os.path.join(OUT, "trim.json"), os.path.join(DATA, "trim.json")):
         if os.path.exists(f):
             return json.load(open(f))["dly"]
     return 0
 
 
 # ------------------------------------------------------------------ the stored bytes
-def scale(q7, v, nat, pre):
-    """A 7-bit stored sample at volume v -> the byte a voice adds: twice a 5-bit value about 16.  pre: the gain
-    (a voice clips at 1 / pre of full scale; the level table allows for it)."""
-    return (2 * np.clip(np.round(16 + pre * (np.asarray(q7, float) - 64.0) * (15.75 / 63.5) * nat / 64.0 * v / nat), 0, 31)).astype(np.uint8)
+def scale(q7, v, nat):
+    """A 7-bit stored sample at volume v -> the byte a voice adds: twice a 5-bit value about 16."""
+    return (2 * np.clip(np.round(16 + GAIN * (np.asarray(q7, float) - 64.0) * (15.75 / 63.5) * nat / 64.0 * v / nat), 0, 31)).astype(np.uint8)
 
 
 def voltable(v, nat):
@@ -69,21 +57,23 @@ def voltable(v, nat):
     return t
 
 
-def leveltab(C, pre):
-    """The sum of the four 5-bit values (0..124) -> the level (0..14): the tune's soft clip."""
-    from song import clipcurve
-    xf = clipcurve((np.arange(128) - 64.0) / pre, C)
-    return np.clip(np.round((NL - 1) / 2 - (xf - 0.5) / 0.47 * (NL - 1) / 2), 0, NL - 1).astype(int)
+def leveltab():
+    """The sum of the four 5-bit values (0..127, rest at 64) -> the level (0..14, rest at 7): one level for every
+    three sums, except that the levels either side of rest take two each; clipped at the ends."""
+    a = np.abs(np.arange(128) - 64)
+    st = np.where(a <= 1, 0, np.where(a <= 3, 1, 2 + (a - 4) // 3))
+    return np.clip((NL - 1) // 2 - np.sign(np.arange(128) - 64) * st, 0, NL - 1).astype(int)
 
 
 # ------------------------------------------------------------------ code with its cycle count
 class Seq:
-    """Lines of assembler and the cycle (the emulator's stamp, see lp128gen.py) at which the next would start."""
+    """Lines of assembler and the cycle (the emulator's stamp, see framesearch.py) at which the next would start."""
 
     def __init__(self, t):
-        self.t, self.L = t, []
+        self.t, self.L, self.at = t, [], {}        # at: {line: the cycle it starts at} (lpt3.py --listing)
 
     def op(self, asm, cyc):
+        self.at[len(self.L)] = self.t
         self.L.append("    " + asm)
         self.t = G.cost(cyc, self.t)
 
@@ -94,9 +84,13 @@ class Seq:
             o.append("JMP P% + 3")
             n -= 3
         o += ["NOP"] * (n // 2)
+        t = self.t
         for i in range(0, len(o), 8):
+            self.at[len(self.L)] = t
             self.L.append("    " + " : ".join(o[i:i + 8]))
+            t += sum(3 if x.startswith("JMP") else 2 for x in o[i:i + 8])
         self.t += 2 * (n // 2) + (3 if o and o[0].startswith("JMP") else 0)
+        assert t == self.t
 
     def padto(self, t):
         self.pad(t - self.t)
@@ -230,7 +224,7 @@ def disc(cp, code, sym, flag, picker, path):
 def emulate(path, secs, press=None):
     """Boots the disc in clkh (an Electron with the ElkSD128's seven banks of sideways RAM, filled with noise) and
     runs it for secs seconds; press: SPACE goes down at that time, for a fifth of a second.  Returns the 2 MHz
-    cycle and the value of every write to &FE07."""
+    cycle and the value of every write to &FE07, and the values written to &FE06."""
     log = os.path.join(OUT, "emu.log")
     cmd = [CLKH, "--rompath", ROMS, "--media", path, "--shiftbreak", "1000000", "--soundlog", log]
     if press is None:
@@ -238,20 +232,26 @@ def emulate(path, secs, press=None):
     else:
         cmd += ["boot", "%.3f" % press, "key", "SPACE", "down", "boot", "0.2", "key", "SPACE", "up", "boot", "%.3f" % (secs - press - 0.2)]
     subprocess.run(cmd, env=dict(os.environ, ELKSDLAYOUT="1", ELKSDDFS7="1", SWFILL="rand:7"), capture_output=True)
-    global DIVIDER
-    DIVIDER = [(int(l.split()[0]), int(l.split()[2], 16)) for l in open(log) if l.split()[1] == "6"]     # (the writes to &FE06, for check_picker)
-    ev = np.array([(int(l.split()[0]), int(l.split()[2], 16)) for l in open(log) if l.split()[1] == "7"], np.int64)
+    wr = [(int(l.split()[0]), l.split()[1], int(l.split()[2], 16)) for l in open(log)]
     os.remove(log)
-    return ev[:, 0], ev[:, 1]
+    ev = np.array([(c, v) for c, r, v in wr if r == "7"], np.int64)
+    return ev[:, 0], ev[:, 1], [(c, v) for c, r, v in wr if r == "6"]
 
 
-def wav(cp, path, t0=0.0, t1=None):
-    """The model's output as a 44.1 kHz file: what the ULA would put out, not what the speaker makes of it."""
+def ticks(lev):
+    """The output at 62.5 kHz (each tick's mean level) for a level a frame: of the frame's two carrier pulses, one
+    is cut by 0.7 + level microseconds of its 16 and the other is whole."""
+    y = np.zeros(len(lev) * 4)
+    y[0::4] = (16 - 0.7 - lev) / 16.0
+    y[2::4] = 1.0
+    return y
+
+
+def wav(cp, path, t0, t1):
+    """The model's output from t0 to t1 seconds as a 44.1 kHz file: what the ULA puts out, before the speaker."""
     import wave
     from scipy import signal
-    import lpref
-    y = lpref.ticks(cp.lev[:cp.nf].astype(int))
-    y = y[int(t0 * FS):int(t1 * FS) if t1 else None]
+    y = ticks(cp.lev[:cp.nf].astype(int))[int(t0 * FS):int(t1 * FS)]
     z = signal.resample_poly(y - y.mean(), 441, 625)
     z = signal.sosfilt(signal.butter(2, 150, "high", fs=44100, output="sos"), z)
     z = np.int16(np.clip(z / np.abs(z).max() * 0.9, -1, 1) * 32767)

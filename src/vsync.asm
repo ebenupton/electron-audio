@@ -1,22 +1,20 @@
 \ ============================================================================
-\ Display sync: returns at a fixed time after the ULA's display-end interrupt,
-\ to the cycle, so that a player started straight after it meets the sound
-\ counter's 16 us ticks at the same phase on every boot (the ticks are locked
-\ to the video).
+\ Display sync: returns a fixed time after the ULA's display-end interrupt, to
+\ the cycle.  The sound counter's 16 us ticks are locked to the video, so a
+\ player started straight after it meets them at the same phase on every boot.
 \
 \ Call with interrupts off.  The routine waits for the display-end flag
-\ (&FE00 bit 2), then reads it again exactly one frame later four times over,
-\ each read placed so that whether the flag is already set tells it one more
-\ bit of how late it is (8, 4, 2, 1 cycles), and takes that out.
+\ (&FE00 bit 2), then reads it again exactly one frame later, four times.
+\ Each read is placed so that whether the flag is already set gives one more
+\ bit of how late the routine is (8, 4, 2, 1 cycles), which it then takes out.
 \
-\ Not assembled by itself: tools/lpt.py (startblock) puts its entry code in
-\ front and defines
+\ tools/common.py (startblock) puts the entry code in front and defines
 \
 \   ULA_ST = &FE00 : ULA_PG = &FE05 : ROMSEL = &F4 : vclr = &7D : VLONG = 39944
 \
 \ (vclr: a zero-page byte for the value that clears the flag; VLONG makes the
 \ time from one read to the next a frame, 40000 cycles, less k: see VSTEP).
-\ It also changes the SKIP before .vsync until no delay loop crosses a page.
+\ It also sets the SKIP before .vsync so that no delay loop crosses a page.
 \ Uses A, X and Y.
 \ ============================================================================
 

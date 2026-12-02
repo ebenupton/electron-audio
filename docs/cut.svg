@@ -14,12 +14,10 @@ text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px;fi
         </g>
         <text x="238" y="14" text-anchor="middle" class="s">low tick</text>
         <text x="556" y="14" text-anchor="middle" class="s">high tick</text>
-        <text x="72" y="56" text-anchor="end" class="s">tick clock</text>
-        <polyline class="si" fill="none" stroke-width="1.4" opacity=".6" points="80,66 220,66 220,40 396,40 396,66 540,66 540,40 716,40 716,66 730,66"/>
         <text x="72" y="104" text-anchor="end" class="s">uncut carrier</text>
         <polyline class="si" fill="none" stroke-width="1.8" points="80,114 396,114 396,88 716,88 716,114 730,114"/>
         <text x="72" y="150" text-anchor="end" class="s">trip</text>
-        <rect id="trip" x="310" y="138" width="220" height="16" class="fs"/>
+        <rect id="trip" x="290" y="138" width="240" height="16" class="fs"/>
         <text x="72" y="198" text-anchor="end" class="s">output</text>
         <rect id="gone" x="396" y="182" width="134" height="26" class="fs" opacity=".22"/>
         <rect id="left" x="530" y="182" width="186" height="26" class="fa"/>

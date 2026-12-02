@@ -6,24 +6,23 @@
 \ copies it into its bank and checks the copy by a sum.  Image 0 is the
 \ mixer's bank: it is given the number of the first stream bank.  The others
 \ are stream banks: each is given the mixer's bank number wherever a handler
-\ pages back to it (the table in loader_tab.asm), and the number of the next
-\ stream bank as its BANK record's argument.  The last bank also holds main
-\ RAM from &0200 (the start code, then samples), parked there because the
-\ filing system needs low memory until the last file is in.
+\ pages back to it (loader_tab.asm), and the number of the next stream bank
+\ as its BANK record's argument.  The last bank also carries main RAM from
+\ &0200 (the start code, then samples): the filing system needs low memory
+\ until the last file is in.
 \
 \ Then LTM (the rest of the samples) is loaded where it lives, the palette is
 \ set to black (the samples are in screen memory) and, with interrupts off
 \ for good, a routine at &0100 copies the parked pages down.
 \
-\ With SELECT = 0 it then jumps to the start code at &0200: the display sync
-\ (vsync.asm), then the player at &8000.  With SELECT = 1 (the shipped disc)
-\ it first copies the picker (tools/lpt.py, pickersrc) from the page below
-\ the parked memory to &0130 and jumps there: pips on each of the carrier's
-\ two ticks in turn, until SPACE says which can be heard, and then the start
-\ code.  The picker is not part of this file because this file must end
-\ below &0D00.
+\ SELECT = 1 (the disc): the picker is copied from the page below the parked
+\ memory to &0130 and entered.  It plays pips on each of the carrier's two
+\ ticks in turn until SPACE says which can be heard, then runs the start code.
+\ SELECT = 0: straight to the start code at &0200 (the display sync, then the
+\ player at &8000).  The picker's source is in tools/common.py (pickersrc):
+\ this file must end below &0D00.
 \
-\ Assembled by tools/lpt.py (disc), which writes the two included files.
+\ Assembled by tools/common.py (disc), which writes the two included files.
 \ ============================================================================
 
 INCLUDE "build/lpt3/loader_cfg.asm"     \ NBANKS, PARK (in the last bank: main RAM from PARKTO), NPARK (pages), SBANK, BARG, NFIX, SELECT, SELLEN
@@ -121,7 +120,9 @@ ORG &0900
     DEY
     BPL fx
 .nofx
-    LDX idx                  \ the next stream bank (the first, after the last)
+    LDX idx                  \ the next image's bank (after the last image, the first stream bank's).  When the
+                             \ parked memory has an image to itself the last stream bank is given that one,
+                             \ and the song plays once
     INX
     CPX #NBANKS
     BNE nw
@@ -172,8 +173,8 @@ ORG &0900
     DEY
     BPL tc
 IF SELECT
-    LDA #0 : STA &FE06           \ the carrier, now: the pips need it (until here the OS's own divider is still loaded,
-    LDA #&32 : STA &FE07         \ which sounds as a tone when the pips switch the sound on), and sound mode
+    LDA #0 : STA &FE06           \ the carrier and sound mode, now: left to the OS's divider, the pips would gate
+    LDA #&32 : STA &FE07         \ its tone and both ticks would sound alike
 ENDIF
     LDA good + NBANKS - 1 : STA TRAMP + (t_b1 - tramp) + 1
     LDA good : STA &7F

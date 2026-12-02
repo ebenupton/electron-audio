@@ -1,7 +1,7 @@
-# clkh: a headless Acorn Electron on Clock Signal's (CLK) core, for the
-# harness (README.md). The CLK tree is used read-only; its Electron machine
-# is compiled from this folder's copy (Electron.cpp), which adds the
-# harness's counters and hooks.
+# clkh: a headless Acorn Electron on Clock Signal's (CLK) core (README.md).
+# The CLK tree is used read-only; its Electron machine is compiled from this
+# folder's copy (Electron.cpp), which adds the sound log and the ElkSD128's
+# slots.
 cmake_minimum_required(VERSION 3.19 FATAL_ERROR)
 project(clkh LANGUAGES CXX)
 

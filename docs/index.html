@@ -34,7 +34,6 @@ header{display:flex;flex-direction:column;gap:.9rem;border-bottom:2px solid var(
 .kicker{font-family:var(--mono);font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
 h1{font-family:var(--display);font-weight:700;font-size:clamp(2.1rem,6vw,3.3rem);line-height:1.04;margin:0;text-wrap:balance;letter-spacing:-.01em}
 h2{font-family:var(--display);font-weight:700;font-size:1.55rem;line-height:1.15;margin:0;text-wrap:balance}
-h3{font-family:var(--body);font-weight:600;font-size:1.02rem;margin:.3rem 0 0}
 p{margin:0}
 .lede{font-size:1.14rem;color:var(--ink)}
 section{display:flex;flex-direction:column;gap:1rem}
@@ -66,47 +65,39 @@ table{border-collapse:collapse;width:100%;font-size:.93rem;min-width:36rem}
 th,td{text-align:left;padding:.5rem .7rem .5rem 0;border-bottom:1px solid var(--rule);vertical-align:top}
 th{font-weight:600;font-size:.8rem;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
 td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
-tr.grp td{font-weight:600;font-size:.8rem;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding-top:1.1rem}
-.st{display:inline-block;font-size:.78rem;border:1px solid var(--rule);border-radius:3px;padding:.05rem .4rem;white-space:nowrap}
-.st.h{border-color:var(--accent);color:var(--accent);font-weight:600}
-.st.q{border-color:var(--signal);color:var(--signal)}
 .ctl{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;font-size:.9rem}
 .ctl input{flex:1 1 12rem;min-width:10rem;accent-color:var(--accent)}
 .ctl output{font-family:var(--mono);font-size:.85rem}
 .note{border-left:3px solid var(--signal);padding:.2rem 0 .2rem .9rem;color:var(--ink)}
 footer{border-top:1px solid var(--rule);padding-top:1.4rem;font-size:.92rem;color:var(--muted);display:flex;flex-direction:column;gap:.6rem}
 @media (max-width:420px){body{font-size:16px}main{padding-top:2rem}}
-.steps{counter-reset:s;list-style:none;padding-left:0;margin:0;display:flex;flex-direction:column;gap:.8rem}
-.steps li{counter-increment:s;padding-left:2.4rem;position:relative}
-.steps li::before{content:counter(s);position:absolute;left:0;top:.1rem;width:1.6rem;height:1.6rem;border:1px solid var(--accent);color:var(--accent);border-radius:50%;font-family:var(--mono);font-size:.8rem;display:flex;align-items:center;justify-content:center}
-pre.tight{font-size:.7rem;padding:.8rem .8rem}
+ol{margin:0;padding-left:1.4rem;display:flex;flex-direction:column;gap:.45rem}
 </style>
 </head>
 <body>
 <main>
 
 <header>
-  <div class="kicker">Acorn Electron · ULA sound · 30 November 2026</div>
+  <div class="kicker">Acorn Electron · ULA sound</div>
   <h1>The Electron gets fifteen volume levels by cutting slices out of a square wave</h1>
-  <p class="lede">The Acorn Electron has one square-wave sound channel and no volume control. This player puts the four-channel <em>Lost Patrol</em> theme through it, all 175 seconds, mixed live. This page describes how: the output stage, the 128-cycle mixer, and the offline pipeline that prepares everything the mixer reads.</p>
+  <p class="lede">The Acorn Electron has one square-wave sound channel and no volume control. This player puts the four-channel <em>Lost Patrol</em> theme through it, all 175 seconds, mixed as it plays.</p>
   <div class="facts">
     <div><b>15</b><span>output levels, 1 µs apart</span></div>
-    <div><b>15.6 kHz</b><span>mix rate: four channels in 128 CPU cycles</span></div>
-    <div><b>11.0 dB</b><span>model score mid-tune against a band-limited reference; 9.7 against an Amiga 500-style one</span></div>
+    <div><b>15.6 kHz</b><span>mix rate: four voices in 128 cycles</span></div>
+    <div><b>10.2 dB</b><span>signal over error against an Amiga 500 reference, weighted, whole tune</span></div>
     <div><b>2.6 cents</b><span>rms pitch error</span></div>
   </div>
+  <p class="note">This build has been run in a cycle-accurate emulator and checked trip for trip. It has not been played on a real Electron; an earlier build with the same output stage has, picker included.</p>
 </header>
 
 <section>
-  <h2>The disc</h2>
-  <p>It needs an Electron with seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for about half a minute. Then the screen goes dark (screen memory holds samples, so the palette is set to black) and the machine plays three pips, pauses for a second, plays three more, pauses, and so on round. One set is loud; the other is no more than faint clicks. <strong>Press SPACE in the pause after the loud pips</strong>, and the tune starts. BREAK stops it.</p>
-  <p>If the wrong set is chosen the tune plays very quietly or not at all: press BREAK and load again. The choice is needed because the player cannot tell which of the carrier's two ticks is the high one, as the next section explains. Each set of pips cuts one of the two ticks, as the player would, so the loud set is the choice that plays.</p>
+  <h2>Running the disc</h2>
+  <p>It needs seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for half a minute. The screen then goes black (screen memory holds samples) and the machine plays three pips, pauses for a second, plays three more, and so on round. One set is loud. <strong>Press SPACE in the pause after the loud pips.</strong> The tune plays once. After the other set it is all but silent: load again.</p>
 </section>
 
 <section>
-  <h2>The output stage: a carrier with one cut in each period</h2>
-  <p>The sound hardware is a counter and a flip-flop in the ULA. The counter ticks every 16 µs and, with 0 written once to <code>&amp;FE06</code>, the flip-flop toggles on every tick: a 31.25 kHz square wave, above hearing.</p>
-  <p>Bits in <code>&amp;FE07</code> select the ULA's mode, and a short trip from sound mode to another mode and back gates the output low. A write can land on any 1 MHz edge, so the ends of a trip can be placed in 1 µs steps. The player makes one trip in each carrier period. It starts late in the low tick, where it removes nothing, and ends <span class="num">0.7 + j</span> µs into the high tick, with j from 0 to 14. What is left of the pulse is the output sample.</p>
+  <h2>The output stage cuts one carrier pulse in two</h2>
+  <p>With 0 in <code>&amp;FE06</code> the ULA's sound flip-flop toggles on every 16 µs tick of its counter: a 31.25 kHz square wave, above hearing. Leaving sound mode (<code>&amp;FE07</code>) gates the output low. The player makes one such trip a frame. The trip lasts <span class="num">6 + j</span> µs and takes the first <span class="num">0.7 + j</span> µs off a high tick, j from 0 to 14; what is left of the pulse is the sample.</p>
   <figure>
     <div class="fig" style="display:flex;flex-direction:column;gap:.8rem">
       <svg viewBox="0 0 760 232" role="img" aria-label="One 32 microsecond carrier period. The trip starts late in the low tick and ends between 0.7 and 14.7 microseconds into the high tick, cutting the head off the output pulse.">
@@ -117,12 +108,10 @@ pre.tight{font-size:.7rem;padding:.8rem .8rem}
         </g>
         <text x="238" y="14" text-anchor="middle" class="s">low tick</text>
         <text x="556" y="14" text-anchor="middle" class="s">high tick</text>
-        <text x="72" y="56" text-anchor="end" class="s">tick clock</text>
-        <polyline class="si" fill="none" stroke-width="1.4" opacity=".6" points="80,66 220,66 220,40 396,40 396,66 540,66 540,40 716,40 716,66 730,66"/>
         <text x="72" y="104" text-anchor="end" class="s">uncut carrier</text>
         <polyline class="si" fill="none" stroke-width="1.8" points="80,114 396,114 396,88 716,88 716,114 730,114"/>
         <text x="72" y="150" text-anchor="end" class="s">trip</text>
-        <rect id="trip" x="310" y="138" width="220" height="16" class="fs"/>
+        <rect id="trip" x="290" y="138" width="240" height="16" class="fs"/>
         <text x="72" y="198" text-anchor="end" class="s">output</text>
         <rect id="gone" x="396" y="182" width="134" height="26" class="fs" opacity=".22"/>
         <rect id="left" x="530" y="182" width="186" height="26" class="fa"/>
@@ -134,14 +123,14 @@ pre.tight{font-size:.7rem;padding:.8rem .8rem}
         <output id="levout" for="lev">j = 6: 6.7 µs cut, 9.3 µs of pulse left</output>
       </div>
     </div>
-    <figcaption>Move the slider to change the level. The trip's start never moves; its end moves in 1 µs steps, which is two processor cycles.</figcaption>
+    <figcaption>Move the slider to change the level. The trip's start never moves; its end moves in 1 µs steps, two processor cycles.</figcaption>
   </figure>
-  <p>A trip is only safe at the right phase. The ULA's internal tick clock is high from about 7 to 15.8 µs into each tick, and a trip must cover one end of that pulse and no more, or a tick is gained or lost. The tick is locked to the video timing, so the loader synchronises to the display before the player starts, and from then on every write falls on a known cycle. What it cannot tell is which of the two carrier ticks is the high one. A trip in the tick that is already low removes nothing, so a player started on the wrong tick is silent. That is why the disc asks.</p>
+  <p>The ticks are locked to the video, so the start code synchronises to the display to the cycle and every later write falls on a known one. The player cannot tell which of the carrier's two ticks is the high one, and a cut in the low tick removes nothing. Each set of pips cuts one tick; SPACE starts the player on the tick whose pips came before it.</p>
 </section>
 
 <section>
-  <h2>The mixer: one frame of 128 cycles</h2>
-  <p>A frame is two carrier periods. In it the player fetches four sample bytes, adds them, steps four pointers and makes one trip. Samples are stored already scaled so that the sum of four needs no further arithmetic: the sum is the low byte of an indirect jump.</p>
+  <h2>The mixer is one frame of 128 cycles</h2>
+  <p>A frame fetches four sample bytes, adds them, steps four pointers and makes the trip. Stored bytes are scaled so that their sum is the low byte of an indirect jump: no arithmetic follows the adds. The table gives one level for every three sums, two for the levels either side of rest, and clips at the ends.</p>
   <figure>
     <div class="fig">
       <svg viewBox="0 0 760 190" role="img" aria-label="The 128-cycle frame: a common block from cycle 66 to 158 which fetches and sums the samples, steps three pointers and begins the trip, then one of fifteen variants from 158 to 194 which finishes the work and ends the trip at one of fifteen positions two cycles apart.">
@@ -169,195 +158,124 @@ pre.tight{font-size:.7rem;padding:.8rem .8rem}
         <text x="380" y="184" text-anchor="middle" class="s">every variant jumps back to the common block</text>
       </svg>
     </div>
-    </div>
-    <figcaption>One common block, then one of fifteen variants reached through a jump table indexed by the sum. The variants do the same work in the same time and differ only in where the write that ends the trip sits. The jump table is therefore the map from sum to output level.</figcaption>
+    <figcaption>The variants do the same work in the same time and differ in where the write that ends the trip sits, so the jump table is the map from sum to level.</figcaption>
   </figure>
   <ul>
-    <li><strong>State lives in operands.</strong> A voice's pointer is the address field of the instruction that fetches its sample. Its fractional position and its step are the immediate operands of an add. There are no variables and no subroutine calls.</li>
-    <li><strong>Slow memory is costed exactly.</strong> Any access to main RAM or the ULA waits for a slower clock phase; sideways RAM does not. A generator lays out every path, prices each access at the phase where it falls, and searches for an arrangement that takes exactly 128 cycles. Cycles are scarce in the common block and spare in the variants, which mostly wait, so stateless work is placed there.</li>
-    <li><strong>Volume comes from tables or from the stored bytes.</strong> A plain voice adds its byte as stored. A table voice reads its byte into Y and adds an entry of a 64-byte volume table chosen by the instruction's operand.</li>
-    <li><strong>Two frames.</strong> The ordinary frame has four variable-rate voices and two table voices. The drum frame gives one voice a fixed step of exactly one sample, which needs only an <code>INC</code>, and spends the saving on a third table. The player switches frames whenever a drum sounds.</li>
+    <li><strong>State lives in operands.</strong> A voice's pointer is the address field of its fetch; its fraction and step are immediate operands. No variables, no subroutines.</li>
+    <li><strong>Slow memory is costed exactly.</strong> Main RAM and the ULA wait for a slower clock phase; sideways RAM does not. A search tries every order of the work for one that takes exactly 128 cycles.</li>
+    <li><strong>Volume is a table or the stored byte.</strong> A plain voice adds its byte. A table voice reads its byte into Y and adds an entry of a volume table.</li>
+    <li><strong>Two frames.</strong> The ordinary frame has four variable-rate voices and two tables. The drum frame steps one voice by exactly one sample, an <code>INC</code>, and spends the saving on a third table.</li>
   </ul>
-
-  <h3>The ordinary frame in full</h3>
-  <p>The common block and the variant for level 7, as generated. The left column is the cycle at which each instruction starts, on the generator's count; the right is what it costs where it falls. A fetch from main RAM costs 5 or 6 where the same fetch from sideways RAM costs 4.</p>
-<pre><span class="l">.commonA</span>
-   66  <span class="l">.f0A</span>  LDA &amp;0100         5  <span class="c">; voice 0: main RAM, as stored</span>
-   71  <span class="l">.f1A</span>  ADC SMPB          4  <span class="c">; voice 1: the mixer's own bank, a fast fetch</span>
-   75  <span class="l">.f2A</span>  LDY &amp;0100         6  <span class="c">; voice 2: its byte indexes a table (waits a cycle)</span>
-   81  <span class="l">.v2A</span>  ADC VOL, Y        4
-   85  <span class="l">.f3A</span>  LDY &amp;0100         6  <span class="c">; voice 3: likewise (waits a cycle)</span>
-   91  <span class="l">.v3A</span>  ADC VOL, Y        4
-   95        LDY #OFF          2
-   97        STA jvA + 1       4  <span class="c">; the sum picks this frame's variant</span>
-  101  <span class="l">.fr0A</span> LDA #0            2  <span class="c">; voice 0: fraction (operand)</span>
-  103  <span class="l">.st0A</span> ADC #127          2  <span class="c">; plus step (operand)</span>
-  105        BCC nc0_cA        2  <span class="c">; no carry: a stub does SEC : JMP back, also 8</span>
-  107        INC f0A + 1       6  <span class="c">; carry: next sample</span>
-  113        STA fr0A + 1      4
-  117  <span class="l">.fr1A</span> LDA #0            2  <span class="c">; voice 1</span>
-  119  <span class="l">.st1A</span> ADC #127          2
-  121        BCC nc1_cA        2
-  123        INC f1A + 1       6
-  129        STA fr1A + 1      4
-  133  <span class="l">.fr2A</span> LDA #0            2  <span class="c">; voice 2: its store is left to the variant</span>
-  135  <span class="l">.st2A</span> ADC #127          2
-  137        BCC nc2_cA        2
-  139        INC f2A + 1       6
-  145  <span class="l">.ctailA</span>
-             <span class="w">STY ULA_MC</span>        6  <span class="c">; the trip begins (waits a cycle)</span>
-  151        LDY #ON           2
-  153  <span class="l">.jvA</span>  JMP (VTABA + sum) 5
-
-<span class="l">.V7A</span>                              <span class="c">; level 7 of 0 to 14</span>
-  158        STA fr2A + 1      4  <span class="c">; voice 2's fraction, carried here in A</span>
-  162        LDA frc3A         4  <span class="c">; voice 3: fraction and step in cells</span>
-  166        ADC stc3A         4
-  170        DEX               2  <span class="c">; frames until the next event</span>
-  172        <span class="w">STY ULA_MC</span>        5  <span class="c">; the trip ends: where this sits is the level</span>
-  177        BEQ S_v7A         2  <span class="c">; zero: an event is due</span>
-  179        STA frc3A         4
-  183        BCC nc3_v7A       2
-  185        INC f3A + 1       6
-  191        JMP commonA       3  <span class="c">; 66 + 128 = 194</span></pre>
-  <p>Both ways through a pointer step take eight cycles and both leave the carry set, so every add has a known carry coming in and the stored step is one less than the real one. This frame has no idle cycle anywhere.</p>
-
-  <h3>The drum frame in full</h3>
-<pre><span class="l">.commonB</span>
-   66  <span class="l">.f0B</span>  LDY &amp;0100         5  <span class="c">; voice 0: main RAM, through a table</span>
-   71  <span class="l">.v0B</span>  LDA VOL, Y        4
-   75  <span class="l">.f1B</span>  ADC SMPB          4  <span class="c">; voice 1: the mixer's own bank</span>
-   79  <span class="l">.f2B</span>  LDY &amp;0100         6  <span class="c">; voice 2: the drum, through a table (waits a cycle)</span>
-   85  <span class="l">.v2B</span>  ADC VOL, Y        4
-   89  <span class="l">.f3B</span>  LDY &amp;0100         6  <span class="c">; voice 3: through a table (waits a cycle)</span>
-   95  <span class="l">.v3B</span>  ADC VOL, Y        4
-   99        LDY #OFF          2
-  101        STA jvB + 1       4
-  105        LDA frc3B         4  <span class="c">; voice 3: fraction and step in cells</span>
-  109        ADC stc3B         4
-  113        BCC nc3_cB        2
-  115        INC f3B + 1       6
-  121        STA frc3B         4
-  125  <span class="l">.fr0B</span> LDA #0            2  <span class="c">; voice 0</span>
-  127  <span class="l">.st0B</span> ADC #127          2
-  129        BCC nc0_cB        2
-  131        INC f0B + 1       6
-  137        STA fr0B + 1      4
-  141  <span class="l">.fr1B</span> LDA #0            2  <span class="c">; voice 1: store and carry are left to the variant</span>
-  143  <span class="l">.st1B</span> ADC #127          2
-  145  <span class="l">.ctailB</span>
-             <span class="w">STY ULA_MC</span>        6  <span class="c">; the trip begins</span>
-  151        LDY #ON           2
-  153  <span class="l">.jvB</span>  JMP (VTABB + sum) 5
-
-<span class="l">.V7B</span>
-  158        STA fr1B + 1      4
-  162        BCC nc1_v7B       2
-  164        INC f1B + 1       6
-  170        DEX               2
-  172        <span class="w">STY ULA_MC</span>        5  <span class="c">; the trip ends</span>
-  177        BEQ S_v7B         2
-  179        INC f2B + 1       6  <span class="c">; the drum voice: one sample a frame, nothing else</span>
-  185        NOP : NOP : NOP   6  <span class="c">; the drum frame's only idle cycles</span>
-  191        JMP commonB       3  <span class="c">; 66 + 128 = 194</span></pre>
-  <p>Voice 2 has no fraction and no add, only the <code>INC</code> in the variant. That is what pays for the third table fetch in the common block.</p>
-
-  <h3>All fifteen variants, one line each</h3>
-  <p>Each line is a variant's normal path in order; all but one end with a jump back to the common block, left off here. <code>BCC/INC</code> is the eight-cycle pointer step. Read down the highlighted write: it moves two cycles later with each level, and the generator reorders the other work around it.</p>
-  <p><strong>Ordinary frame</strong></p>
-<pre class="tight">V0   <span class="w">STY ULA_MC</span> │ STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
-V1   DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
-V2   STA fr2+1 │ <span class="w">STY ULA_MC</span> │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
-V3   STA fr2+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
-V4   STA fr2+1 │ LDA frc3 │ <span class="w">STY ULA_MC</span> │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
-V5   STA fr2+1 │ LDA frc3 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
-V6   STA fr2+1 │ LDA frc3 │ ADC stc3 │ <span class="w">STY ULA_MC</span> │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
-V7   STA fr2+1 │ LDA frc3 │ ADC stc3 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA frc3 │ BCC/INC f3+1
-V8   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ <span class="w">STY ULA_MC</span> │ BCC/INC f3+1 │ DEX │ BEQ
-V9   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ BCC/INC f3+1
-V10  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ DEX │ BEQ │ <span class="w">STY ULA_MC</span> │ BCC/INC f3+1
-V11  STA fr2+1 │ LDA frc3 │ ADC stc3 │ BCC/INC f3+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA frc3
-V12  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ <span class="w">STY ULA_MC</span> │ DEX │ BEQ
-V13  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ
-V14  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ NOP │ <span class="w">STY ULA_MC</span> │ BNE common</pre>
-  <p><strong>Drum frame</strong></p>
-<pre class="tight">V0   <span class="w">STY ULA_MC</span> │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
-V1   DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
-V2   STA fr1+1 │ <span class="w">STY ULA_MC</span> │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
-V3   STA fr1+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
-V4   STA fr1+1 │ DEX │ BEQ │ <span class="w">STY ULA_MC</span> │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
-V5   STA fr1+1 │ INC f2+1 │ <span class="w">STY ULA_MC</span> │ BCC/INC f1+1 │ DEX │ BEQ │ NOP×3
-V6   STA fr1+1 │ BCC/INC f1+1 │ <span class="w">STY ULA_MC</span> │ INC f2+1 │ DEX │ BEQ │ NOP×3
-V7   STA fr1+1 │ BCC/INC f1+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ INC f2+1 │ NOP×3
-V8   STA fr1+1 │ BCC/INC f1+1 │ DEX │ BEQ │ <span class="w">STY ULA_MC</span> │ INC f2+1 │ NOP×3
-V9   STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ <span class="w">STY ULA_MC</span> │ DEX │ BEQ │ NOP×3
-V10  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ NOP×3
-V11  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ <span class="w">STY ULA_MC</span> │ NOP×3
-V12  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP │ <span class="w">STY ULA_MC</span> │ NOP×2
-V13  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×2 │ <span class="w">STY ULA_MC</span> │ NOP
-V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <span class="w">STY ULA_MC</span></pre>
-  <p>When the count in X reaches zero the <code>BEQ</code> is taken, and a tail finishes whatever follows it in that line before going to the event code. A taken branch costs a cycle more, so where the write comes straight after the <code>BEQ</code> (V10 in the ordinary frame; V4, V8 and V11 in the drum frame) a frame that leaves for an event plays one level up, and the model knows it. The deepest cut cannot afford that: in the ordinary frame V14 sits directly in front of the common block and ends with the write followed by <code>BNE common</code>, so the branch is the normal path and nothing can delay the write.</p>
-
-  <h3>Events and held frames</h3>
-  <p>The frame can only increment a pointer's low byte, which wraps. Everything else is an event: a pointer moving to its next page, a note starting, a volume table changing, a loop turning, a switch of frame. The frame counts down to the next event in X. When the count runs out it takes a held frame: the last cut is repeated, no pointer moves, and the frame's time is spent obeying one record of two or three bytes. About 182 frames a second are held.</p>
-
-  <h3>Memory</h3>
-  <ul>
-    <li><strong>The mixer's bank</strong> of sideways RAM holds both frames, the tables and the event handlers (6 KB), and channel 0's samples (10 KB), which are fast to fetch from there.</li>
-    <li><strong>Five stream banks</strong> hold the 70,000 bytes of event records. A held frame pages one in, reads a record with code that sits at the same addresses in every bank, and pages back.</li>
-    <li><strong>Main RAM</strong> from the end of the start-up code to <code>&amp;7FFF</code> holds the other samples. Idle voices read a page of silence kept in the stack page, which nothing else uses once the player is running.</li>
-    <li><strong>A seventh bank</strong> carries the low part of main memory, and the code that plays the pips, while the loader is still using that memory itself.</li>
-  </ul>
+  <p>The ordinary frame's common block and its variant for level 7, with the cycle each instruction starts at:</p>
+<pre>       <span class="l">.commonA</span>
+   66        <span class="l">.f0A</span> LDA &amp;0100           <span class="c">; voice 0: main RAM</span>
+   71        <span class="l">.f1A</span> ADC SMPB            <span class="c">; voice 1: the mixer&#x27;s own bank, faster</span>
+   75        <span class="l">.f2A</span> LDY &amp;0100           <span class="c">; voice 2: its byte indexes a volume table</span>
+   81        <span class="l">.v2A</span> ADC VOL, Y
+   85        <span class="l">.f3A</span> LDY &amp;0100
+   91        <span class="l">.v3A</span> ADC VOL, Y
+   95        LDY #OFF
+   97        STA jvA + 1              <span class="c">; the sum picks the variant</span>
+  101        <span class="l">.fr0A</span> LDA #0             <span class="c">; voice 0: fraction (operand)</span>
+  103        <span class="l">.st0A</span> ADC #127           <span class="c">; plus step (operand)</span>
+  105        BCC nc0_cA               <span class="c">; no carry: a stub does SEC : JMP back, also 8 cycles</span>
+  107        INC f0A + 1              <span class="c">; carry: the next sample</span>
+  113        STA fr0A + 1
+  117        <span class="l">.fr1A</span> LDA #0
+  119        <span class="l">.st1A</span> ADC #127
+  121        BCC nc1_cA
+  123        INC f1A + 1
+  129        STA fr1A + 1
+  133        <span class="l">.fr2A</span> LDA #0             <span class="c">; voice 2: its store is left to the variant</span>
+  135        <span class="l">.st2A</span> ADC #127
+  137        BCC nc2_cA
+  139        INC f2A + 1
+       <span class="l">.ctailA</span>
+  145        <span class="w">STY ULA_MC</span>               <span class="c">; the trip begins</span>
+  151        LDY #ON
+  153  <span class="l">.jvA</span> JMP (VTABA + sum)
+       <span class="l">.V7A</span>
+  158        STA fr2A + 1
+  162        LDA frc3A                <span class="c">; voice 3: fraction and step in memory cells</span>
+  166        ADC stc3A
+  170        DEX                      <span class="c">; frames until the next event</span>
+  172        <span class="w">STY ULA_MC</span>               <span class="c">; the trip ends: where this sits is the level</span>
+  177        BEQ S_v7A                <span class="c">; an event is due</span>
+  179        STA frc3A
+  183        BCC nc3_v7A
+  185        INC f3A + 1
+  191        JMP commonA              <span class="c">; 66 + 128 = 194</span></pre>
+  <p>Both ways through a pointer step take eight cycles and leave the carry set, so every add meets a known carry and the stored step allows for it.</p>
 </section>
 
 <section>
-  <h2>The offline pipeline</h2>
-  <p>The Electron does no decision-making. A build on a modern machine turns the MOD file into sample memory and an event stream, using an exact model of the player.</p>
-  <ol class="steps">
-    <li><strong>Prepare the samples.</strong> Each sample is filtered and resampled to its stored rate. Drums are stored at the mix rate so they step by exactly one. Tonal samples are stored at rates chosen so that the tune's common notes fall close to whole steps, and the pad's loop length is chosen the same way. Bytes the tune never reaches are trimmed.</li>
-    <li><strong>Make the pre-scaled copies.</strong> The tune's pad chords need three notes at reduced volume but the ordinary frame has two tables. Two extra copies of the pad carry their volume changes in their bytes, one of them a whole fade-in, and play on the plain voice.</li>
-    <li><strong>Compile the song.</strong> The compiler walks the tune row by row, gives each note a voice (a table voice if its volume differs from the stored one, the fixed-rate voice for a drum), chooses the frame, and runs the model forward frame by frame. Wherever the model says a pointer wraps or a note changes, it emits a record. A note the tune starts at volume 0 simply silences its channel.</li>
-    <li><strong>Correct the pitch.</strong> No pointer moves in a held frame, so held frames lower the pitch of whatever is sounding. A second pass counts the lone held frames inside each note's life and rounds that note's 8-bit step from its exact pitch with that correction. Runs of held frames at row boundaries are stalls of up to 2.8 ms, not changes of pitch, and are left out of the count.</li>
-    <li><strong>Optimise what the mixer reads.</strong> The model gives the address every voice reads in every frame. Against a band-limited rendering of the same notes, simulated annealing adjusts the stored sample bytes, the volume-table entries and the sum-to-level map to minimise the error, weighted by the measured response of the Electron's speaker and by the ear's sensitivity. This costs nothing at run time.</li>
-    <li><strong>Build the disc.</strong> The loader fills the banks and parks the low part of main memory in a spare bank until it has finished using that memory itself. The pips follow, and then the start code: it synchronises to the display, fills the stack page with silence and jumps in.</li>
+  <h2>Events are obeyed in held frames</h2>
+  <p>The frame can only increment a pointer's low byte. A pointer's next page, a note, a volume table, a loop's wrap and a change of frame are events. X counts frames to the next one; at zero the frame holds its level, moves no pointer and spends its time obeying one record of one to three bytes. 182 frames a second are held. Where the write follows the <code>BEQ</code> directly (level 10 in the ordinary frame; 4, 8 and 11 in the drum frame) the frame that leaves for an event plays one level up, and the model knows it.</p>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Where</th><th>What</th></tr></thead>
+    <tbody>
+      <tr><td>The mixer's bank</td><td>both frames, the tables and the handlers (<span class="num">6,144</span> bytes); channel 0's samples (<span class="num">9,934</span>)</td></tr>
+      <tr><td>Five stream banks</td><td><span class="num">70,329</span> bytes of records, read by code at the same addresses in every bank</td></tr>
+      <tr><td>Main RAM to <code>&amp;7FFF</code></td><td>the other samples; idle voices read a silent page in the stack page</td></tr>
+      <tr><td>A seventh bank</td><td>main RAM from <code>&amp;0200</code> to <code>&amp;1DFF</code> and the picker, until the loader has finished with low memory</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>The build decides everything in advance</h2>
+  <p>The compiler is an exact model of the player.</p>
+  <ol>
+    <li><strong>Samples.</strong> Each is high-passed at 300 Hz, below which the speaker gives little, and resampled. Drums are stored at the mix rate. Tonal samples are stored at rates that put the tune's notes near whole steps. Bytes the tune never reads are dropped.</li>
+    <li><strong>Copies.</strong> The pad's chords need three reduced volumes and the ordinary frame has two tables. Two more copies of the pad carry their volumes in their bytes, one of them a fade-in, and play on the plain voice.</li>
+    <li><strong>Song.</strong> The compiler walks the rows, gives each note a voice, picks the frame and runs the model forward, emitting a record wherever the player needs one.</li>
+    <li><strong>Pitch.</strong> No pointer moves in a held frame, so held frames flatten what is sounding. Each note's step is raised by the share of lone held frames in its life. Runs of four or more are stalls and are left out.</li>
+    <li><strong>Bytes.</strong> The model gives the address every voice reads in every frame. Annealing, then descent, moves the stored bytes towards an Amiga 500 playing the same notes at the player's own positions: each sample value held until the next, as Paula holds it. The error is weighted by the Electron's measured response and the ear, and normalised passage by passage so that the quiet opening counts. A hard trust region holds every byte within two steps of its computed value and every 16 bytes within 0.25 dB of their computed energy. 18.3% of the bytes move.</li>
+    <li><strong>Disc.</strong> The loader finds the banks, fills and checksums them, and hands over to the pips and the start code.</li>
   </ol>
 </section>
 
 <section>
-  <h2>How it is checked</h2>
+  <h2>Every trip is checked against the model</h2>
   <ul>
-    <li><strong>Against the model.</strong> A cycle-accurate emulator runs the disc for the whole song. All 2,735,675 trips fall on the right cycle with the level the model predicts. The shipped disc is run the same way with SPACE pressed in the pause after each set of pips in turn: each set cuts the tick it should, the player starts on the tick chosen, and again every trip matches.</li>
-    <li><strong>Against an independent rendering.</strong> The model's output was compared with a plain Amiga-style rendering of the MOD that shares nothing with the compiler, for loudness over time and for pitch.</li>
-    <li><strong>Against the machine.</strong> An earlier build with optimised bytes was recorded on a real Electron and aligned with the model: no frame was lost in 163 seconds, and what the model could not explain was within 1.1 dB of the room's noise. The final build, as shipped, has been run on a real Electron: one set of pips is loud, the other is no more than faint clicks, and SPACE after the loud set starts the tune. That run was heard and filmed, not measured against the model.</li>
+    <li><strong>Emulator, no picker.</strong> All <span class="num">2,735,675</span> trips of the tune fall on their cycle at the model's level.</li>
+    <li><strong>Emulator, the disc.</strong> SPACE is pressed after each set of pips in turn. Each set cuts its own tick, the player starts on the tick chosen, and every trip matches again.</li>
+    <li><strong>The optimiser</strong> reproduces the shipped bytes exactly, in half a minute.</li>
+    <li>A battery of per-instrument measures runs on tools outside the repository.</li>
+    <li>So does a comparison with an independent Amiga rendering of the MOD.</li>
   </ul>
 </section>
 
 <section>
-  <h2>Where it stands</h2>
-  <p>The model score is signal against noise and aliasing: the part of the model's output that follows a reference against the part that does not, weighted by the measured response of the Electron's speaker and by the ear. The reference is a rendering of the same notes at the positions the player itself reaches, so the score cannot see a wrong pitch or a wrong note; pitch is measured separately. Two references have been used.</p>
+  <h2>Quality figures and limits</h2>
+  <p>The power of the Amiga 500 reference over the power of the model's departure from it, frame by frame, in dB.</p>
   <div class="tw">
   <table>
-    <thead><tr><th>Measure</th><th class="n">Shipped bytes</th><th class="n">Bytes as computed</th></tr></thead>
+    <thead><tr><th>Bytes, weighting</th><th class="n">Whole tune</th><th class="n">0 to 10 s</th><th class="n">40 to 70 s</th></tr></thead>
     <tbody>
-      <tr><td>Band-limited reference (the original samples interpolated smoothly), 40 to 70 s</td><td class="n">11.0 dB</td><td class="n">9.8 dB</td></tr>
-      <tr><td>Band-limited reference, whole tune</td><td class="n">9.9 dB</td><td class="n">8.9 dB</td></tr>
-      <tr><td>Amiga 500-style reference (each sample value held flat until the next, as Paula does), 40 to 70 s</td><td class="n">9.7 dB</td><td class="n">8.7 dB</td></tr>
-      <tr><td>Amiga 500-style reference, whole tune</td><td class="n">8.7 dB</td><td class="n">7.9 dB</td></tr>
-      <tr><td>The same output stage fed a perfect mix (band-limited reference, 40 to 70 s)</td><td class="n">about 16 dB</td><td class="n"></td></tr>
-      <tr><td>Pitch error, rms; nine notes in ten</td><td class="n">2.6 cents; within 4.3</td><td class="n"></td></tr>
-      <tr><td>Notes dropped, stuck or played at the wrong volume</td><td class="n">none</td><td class="n"></td></tr>
+      <tr><td>Shipped, measured response and ear</td><td class="n">10.19</td><td class="n">5.13</td><td class="n">9.76</td></tr>
+      <tr><td>Shipped, flat 300 to 6000 Hz</td><td class="n">11.03</td><td class="n">6.61</td><td class="n">10.49</td></tr>
+      <tr><td>As computed, measured response and ear</td><td class="n">9.93</td><td class="n">4.87</td><td class="n">9.42</td></tr>
+      <tr><td>As computed, flat</td><td class="n">10.98</td><td class="n">6.52</td><td class="n">10.42</td></tr>
     </tbody>
   </table>
   </div>
-  <p>The band-limited reference is the one the optimiser minimises. The Amiga 500-style one is the more faithful: it is how the tune sounded on the machine it was written for, and the first counts the Amiga's own stair-steps as error.</p>
-  <p>The optimiser's gain, about 1 dB on either reference, is noise shaping. It moves error to frequencies that the weighting counts for less and leaves the signal as it was. It exists only under the speaker weighting, so it is worth as much as the measurement of the speaker and no more.</p>
-  <p>The gap to 16 dB belongs to the mixer: it reads the nearest stored sample with no interpolation, and the frame has no cycles left for better. One low bass note is about 11 cents out, where a single step is 21 cents. At a busy row boundary several records run back to back and the output holds its level for up to 2.8 ms. The kick and the snare are stored band-limited at the mix rate, so the images that an Amiga adds to them between 5.6 and 7 kHz are absent.</p>
-  <p class="note">An earlier build was recorded on a real Electron and matched the model. The shipped disc has been run on a real Electron: the picker works and the tune plays. That run was heard and filmed, but has not been compared with the model.</p>
+  <p>The reference follows the player's own positions, so these figures cannot see a wrong pitch, a late note or a dropped one; pitch is measured separately (worst note 11.4 cents) and the record counts show no note muted. They see nothing above half the mix rate. The weighting rests on one recording of one Electron from one microphone position.</p>
+  <ul>
+    <li>The tune plays once: the last stream bank is not chained back to the first. The player then crashes with the carrier uncut, which is silence.</li>
+    <li>The mixer reads the nearest stored sample, with no interpolation.</li>
+    <li>The level table clips: levels 0 and 14 take 4.5% and 4.7% of frames.</li>
+    <li>At a busy row up to 21 held frames run together and the output holds for 1.3 ms.</li>
+    <li>Volumes 55, 39 and 23 are played as 56, 40 and 24 to save tables.</li>
+    <li>The kick and the pad's fade-in copy keep their bytes as computed.</li>
+  </ul>
 </section>
 
 <footer>
-  <p>Project repository: <a href="https://github.com/ebenupton/electron-audio">github.com/ebenupton/electron-audio</a>. The code and models were produced with Anthropic's Claude, with many of the key ideas coming from the project's owner.</p>
-  <p>The music is the theme from <em>Lost Patrol</em> (Ocean, 1990) by Chris Glaister. The project began as an attempt to port Chris Evans's (scarybeasts) BBC Micro sample player to the Electron, and owes him the idea, the tune and the discipline; the output scheme here is new, because the Electron has neither of the chips his player relies on. Verification runs on Thomas Harte's Clock Signal.</p>
+  <p>Repository: <a href="https://github.com/ebenupton/electron-audio">github.com/ebenupton/electron-audio</a>. The code and models were produced with Anthropic's Claude, with many of the key ideas coming from the project's owner.</p>
+  <p>The music is the theme from <em>Lost Patrol</em> (Ocean, 1990) by Chris Glaister. The project began as a port of Chris Evans's (scarybeasts) BBC Micro sample player and owes him the idea, the tune and the discipline; the cut carrier is its own, because the Electron has neither of the chips his player relies on. The checks run on Thomas Harte's Clock Signal.</p>
 </footer>
 
 </main>
@@ -367,8 +285,8 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
       trip=document.getElementById('trip'), gone=document.getElementById('gone'), left=document.getElementById('left');
   if(!s) return;
   function draw(){
-    var j=+s.value, end=410+20*j;            // 20 px per microsecond; high tick starts at x=396
-    trip.setAttribute('width', end-310);
+    var j=+s.value, end=410+20*j;            // 20 px per microsecond; the high tick starts at x=396, the trip at 290
+    trip.setAttribute('width', end-290);
     gone.setAttribute('width', end-396);
     left.setAttribute('x', end); left.setAttribute('width', 716-end);
     o.textContent='j = '+j+': '+(0.7+j).toFixed(1)+' µs cut, '+(16-0.7-j).toFixed(1)+' µs of pulse left';

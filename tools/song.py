@@ -1,16 +1,14 @@
 """The song: the MOD's samples prepared for the player, and its rows.
 
-song() reads the MOD and returns what the compiler (lpt2.py) and the
-reference (lpref.py) work from.  Each sample is high-passed (the Electron's
-speaker gives nothing below about 450 Hz, and the bass would take most of the
-range), scaled and resampled to the rate it is stored at:
+Each sample is high-passed at HP (below it the speaker gives little, and the
+bass would take most of the range), scaled, and resampled to its stored rate:
 
-  drums          the mix rate: a note steps exactly one stored byte a frame
-  tonal samples  Cfg.rho times their own rate, chosen so that the tune's
-                 notes step by nearly whole numbers of 256ths (lptune.py)
-  the pad        its loop stored as Cfg.looplen bytes, which sets its rate
+  drums          the mix rate, so a note steps exactly one stored byte a frame
+  tonal samples  RHO times their own rate, chosen so that the tune's notes
+                 step by nearly whole numbers of 256ths (tune.py)
+  the pad        its loop stored as LOOPLEN bytes, which sets its rate
 
-A stored sample is 7 bits about 64 here; lpt.scale() makes the bytes the
+A stored sample here is 7 bits about 64; common.scale() makes the bytes the
 player adds.
 """
 import os
@@ -23,19 +21,13 @@ from modfile import parse, linearise, PAULA
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 MOD = os.path.join(ROOT, "mods/lost patrol (theme).mod")
 FS = 62500.0                 # the ULA's ticks a second
-
-
-class Cfg:
-    T = 4                    # ticks a frame: the mix rate is FS / T
-    KV = 0.5                 # a voice's byte is 5 bits, so that twice the sum of four is the index of the JMP (table)
-    base = 0x0400            # where the samples are numbered from ("addr" below; not where the player keeps them)
-    rho = {1: 0.9815, 6: 1.0315}         # stored samples per original sample, for the tonal samples
-    looplen = {3: 6508}      # the pad's stored loop (even; the original is 6634 bytes)
-    tail = 1200              # frames of a loop's start kept after its end
-    gain = 24.0              # the mix's gain into the soft clip
-    amp = 0.47               # the soft clip's peak about 0.5
-    volmerge = {55: 56, 39: 40, 23: 24}  # volumes played as their neighbours: fewer volume tables
-    hp = 450.0               # the high-pass, in Hz at a sample's usual pitch
+FM = FS / 4                  # the mix rate: a frame is four ticks
+BASE = 0x0400                # where the samples are numbered from ("addr" below; the compiler places them)
+RHO = {1: 0.9815, 6: 1.0315}             # stored samples per original sample, for the tonal samples
+LOOPLEN = {3: 6508}          # the pad's stored loop, bytes
+TAIL = 1200                  # frames of a loop's start kept after its end
+VOLMERGE = {55: 56, 39: 40, 23: 24}      # volumes played as their neighbours: fewer volume tables
+HP = 300.0                   # the high-pass, Hz at a sample's median pitch
 
 
 def resample(x, rho):
@@ -43,14 +35,13 @@ def resample(x, rho):
     return signal.resample_poly(x, fr.numerator, fr.denominator, window=("kaiser", 9.0)), float(fr)
 
 
-def song(cfg=Cfg, path=MOD):
-    """Returns a dict: mem (the stored samples, 7 bits), smp (for each sample: addr, n, loop, ratio, orig and, for
-    a loop, oloop: the loop in the original), notes [(sample, period, volume)], rows (in play order: a list of
-    (channel, note index, volume) each; note None is a change of volume, -1 a cut), vols (the volumes used), FM
-    (the mix rate)."""
-    samples, order, pats = parse(path)
+def song():
+    """Returns a dict: mem (the stored samples, 7 bits), smp (for each sample: addr, n, loop, ratio, orig: the
+    high-passed sample at the MOD's rate and, for a loop, oloop: the loop in the original), notes [(sample,
+    period, volume)], rows (in play order: a list of (channel, note index, volume) each; note None is a change of
+    volume, -1 a cut), vols (the volumes used)."""
+    samples, order, pats = parse(MOD)
     rows, speed = linearise(samples, order, pats)
-    FM = FS / cfg.T
     periods = {}
     for r in rows:
         for c, s, p, v, vo in r:
@@ -80,11 +71,11 @@ def song(cfg=Cfg, path=MOD):
         d = samples[s]["data"].astype(float) / 128.0
         loop = samples[s]["loop"]
         if s in periods:
-            sos = signal.butter(2, cfg.hp, "high", fs=PAULA / float(np.median(sorted(periods[s]))), output="sos")
+            sos = signal.butter(2, HP, "high", fs=PAULA / float(np.median(sorted(periods[s]))), output="sos")
             if loop:
                 ls, ll = loop
                 f = signal.sosfiltfilt(sos, np.concatenate([d[:ls]] + [d[ls:ls + ll]] * 6))
-                d = np.concatenate([f[:ls], f[ls + 2 * ll:ls + 3 * ll]])       # (a loop from the middle: it joins itself)
+                d = np.concatenate([f[:ls], f[ls + 2 * ll:ls + 3 * ll]])       # (a turn from the middle: it joins itself)
             else:
                 d = signal.sosfiltfilt(sos, d)
         data[s] = d
@@ -97,16 +88,16 @@ def song(cfg=Cfg, path=MOD):
         loop = samples[s]["loop"]
         if loop:
             ls, ll = loop
-            LL = cfg.looplen[s]
+            LL = LOOPLEN[s]
             rho = LL / ll
             y, rho2 = resample(np.concatenate([d[:ls]] + [d[ls:ls + ll]] * 4), rho)
             assert abs(rho2 - rho) < 1e-9, (rho, rho2)
             ls2 = int(round(ls * rho))
-            y = y[:ls2 + LL + int(cfg.tail * maxstep[s] * rho) + 8]
+            y = y[:ls2 + LL + int(TAIL * maxstep[s] * rho) + 8]
             info = {"loop": (ls2, LL), "oloop": (ls, ll)}
         else:
-            if s in cfg.rho:
-                rho = cfg.rho[s]
+            if s in RHO:
+                rho = RHO[s]
             else:
                 assert len(periods[s]) == 1, (s, periods[s])
                 rho = FM * list(periods[s])[0] / PAULA          # a drum: one stored sample a frame
@@ -114,10 +105,10 @@ def song(cfg=Cfg, path=MOD):
             y = y[:int(min(len(d), need[s] + 8) * rho) + 1]
             info = {"loop": None}
         q = np.clip(np.round(64 + 63.5 * y), 1, 127).astype(np.uint8)
-        info.update(addr=cfg.base + len(mem), n=len(q), ratio=rho, orig=d)
+        info.update(addr=BASE + len(mem), n=len(q), ratio=rho, orig=d)
         mem += q.tobytes()
         smp[s] = info
-    vm = lambda v: cfg.volmerge.get(v, v)
+    vm = lambda v: VOLMERGE.get(v, v)
     notes, vols = [], set()
     ev = []
     nxt_is_note = {}                # (row, channel) of a volume-only event -> the channel's next event is a note
@@ -143,14 +134,9 @@ def song(cfg=Cfg, path=MOD):
                     notes.append(k)
                 e.append((c, notes.index(k), v))
         ev.append(e)
-    return {"mem": bytes(mem), "smp": smp, "notes": notes, "rows": ev, "vols": sorted(vols | {64}), "FM": FM}
+    return {"mem": bytes(mem), "smp": smp, "notes": notes, "rows": ev, "vols": sorted(vols | {64})}
 
 
 def step16(sg, s, p):
     """The exact step, in 256ths of a stored byte a frame, of sample s at period p, rounded."""
-    return int(round(PAULA / p * sg["smp"][s]["ratio"] / sg["FM"] * 256))
-
-
-def clipcurve(u, cfg=Cfg):
-    """The mix (the sum of the four voices about zero, in 6-bit units) -> the output, 0..1: a soft clip."""
-    return 0.5 + cfg.amp * np.tanh(cfg.gain * u / 126.0)
+    return int(round(PAULA / p * sg["smp"][s]["ratio"] / FM * 256))

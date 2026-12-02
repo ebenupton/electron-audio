@@ -1,36 +1,31 @@
-"""Read a 4-channel Amiga MOD: its samples, and its rows in play order.
+"""Reads the MOD: its samples, and its rows in play order.
 
-Only what Lost Patrol needs is understood: notes, sample numbers, set volume
-(C), set speed (F), position jump (B) and pattern break (D).
+A 15-sample Soundtracker file.  Understood: notes, sample numbers, set volume
+(C), set speed (F) and position jump (B), which is all the tune uses.
 """
 import numpy as np
 
 PAULA = 3546895.0            # the PAL Amiga's clock: a note of period p plays its sample at PAULA / p Hz
+NS = 15
+ORDER = 20 + 30 * NS         # the song's length, a spare byte, 128 positions; then the patterns
 
 
 def parse(path):
+    """({sample: data, vol, loop (start, length in bytes) or None}, the order, the patterns: 64 rows of four
+    (sample, period, command, parameter))."""
     d = open(path, "rb").read()
-    m31 = d[1080:1084] in (b"M.K.", b"M!K!", b"FLT4", b"4CHN")
-    ns = 31 if m31 else 15
-    oh = 20 + 30 * ns
-    L = d[oh]
-    order = list(d[oh + 2:oh + 2 + L])
-    npat = max(d[oh + 2:oh + 130]) + 1
-    pat0 = oh + 130 + (4 if m31 else 0)
+    order = list(d[ORDER + 2:ORDER + 2 + d[ORDER]])
+    npat = max(d[ORDER + 2:ORDER + 130]) + 1
+    pat0 = ORDER + 130
     samples = {}
     off = pat0 + npat * 1024
-    for i in range(ns):
+    for i in range(NS):
         h = d[20 + 30 * i:50 + 30 * i]
         ln = (h[22] << 8 | h[23]) * 2
-        vol = h[25]
-        rs = (h[26] << 8 | h[27])
-        rl = (h[28] << 8 | h[29]) * 2
-        rs = rs if not m31 else rs * 2          # 15-sample: repeat start in bytes
-        data = np.frombuffer(d[off:off + ln], np.int8).astype(np.int16)
-        off += ln
+        rs, rl = h[26] << 8 | h[27], (h[28] << 8 | h[29]) * 2
         if ln:
-            loop = (rs, rl) if rl > 2 else None
-            samples[i + 1] = {"data": data, "vol": vol, "loop": loop}
+            samples[i + 1] = {"data": np.frombuffer(d[off:off + ln], np.int8).astype(np.int16), "vol": h[25], "loop": (rs, rl) if rl > 2 else None}
+        off += ln
     pats = []
     for p in range(npat):
         rows = []
@@ -45,7 +40,8 @@ def parse(path):
 
 
 def linearise(samples, order, pats):
-    """Rows in play order: [(c, sample, period, volume or None, volonly)]."""
+    """(the rows in play order, each a list of (channel, sample, period, volume, volume only); the speed in
+    ticks a row).  The tune ends at a jump back."""
     speed = 6
     out = []
     cur = [0, 0, 0, 0]
@@ -63,14 +59,11 @@ def linearise(samples, order, pats):
                     cur[c] = smp
                 vol = min(par, 64) if cmd == 12 else None
                 if per and cur[c] in samples:
-                    v = vol if vol is not None else samples[cur[c]]["vol"]
-                    ev.append((c, cur[c], per, v, False))
+                    ev.append((c, cur[c], per, vol if vol is not None else samples[cur[c]]["vol"], False))
                 elif vol is not None:
                     ev.append((c, 0, 0, vol, True))
                 if cmd == 11:
                     jump = par
-                if cmd == 13:
-                    jump = pos + 1
             out.append(ev)
             if jump is not None:
                 break

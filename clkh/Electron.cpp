@@ -4,9 +4,9 @@
 //
 //  clkh's copy of CLK's Machines/Acorn/Electron/Electron.cpp (the CLK tree is
 //  used read-only). Its changes are marked "clkh:": a count of the 2 MHz
-//  cycles run since the machine was made (total_cycles), and which slots
-//  hold a ROM's image (rom_image_), and the ElkSD128's paging and slots
-//  (ELKSD136, ELKSDLAYOUT: main.cpp).
+//  cycles run since the machine was made (total_cycles), the log of writes
+//  to the sound registers, and the ElkSD128's slots (ELKSDLAYOUT, ELKSDDFS7:
+//  main.cpp).
 //
 //  Created by Thomas Harte on 03/01/2016.
 //  Copyright 2016 Thomas Harte. All rights reserved.
@@ -282,9 +282,6 @@ public:
 				ram_[address] = *value;
 			}
 		} else {
-#ifdef CLK_HEADLESS
-			if(io_access_hook && address >= 0xfc00 && address < 0xff00) io_access_hook(address, !is_read(operation), cycles.template as<int>());	// clkh: hardware traffic
-#endif
 			switch(address & 0xff0f) {
 				case 0xfe00:
 					if(is_read(operation)) {
@@ -338,7 +335,6 @@ public:
 				break;
 				case 0xfe05:
 					if(!is_read(operation)) {
-						if(fe05_hook) fe05_hook(*value);
 						const uint8_t interruptDisable = (*value)&0xf0;
 						if( interruptDisable ) {
 							if( interruptDisable&0x10 ) interrupt_status_ &= ~Interrupt::DisplayEnd;
@@ -349,11 +345,7 @@ public:
 						}
 						// The ULA latches the paging bits on every write (FPGA ElectronULA.vhd
 						// L823-833); while 8-11 is selected only values with bit 3 set are honoured.
-						// clkh: ELKSD136 (environment): the ElkSD128's firmware 136 on, which pages only
-						// on a write whose bits 4-7 are clear.
-						static const bool elksd136 = std::getenv("ELKSD136") != nullptr;
-						if(elksd136 && (*value & 0xf0)) {}
-						else if((active_rom_ & 0xc) != 0x8 || (*value & 0x08)) {
+						if((active_rom_ & 0xc) != 0x8 || (*value & 0x08)) {
 							active_rom_ = *value & 0xf;
 							keyboard_is_active_ = (active_rom_ & 0xe) == 0x8;
 							basic_is_active_ = (active_rom_ & 0xe) == 0xa;
@@ -438,9 +430,6 @@ public:
 					}
 				break;
 				case 0xfc02:
-					if(elksd_ && (address&0x00f0) == 0x0080 && !is_read(operation)) {
-						elksd_lock7_ = !(*value & 0x80);	// clkh: the ElkSD128's &FC82: bit 7 set unlocks bank 7
-					}
 					if(has_scsi_bus && (address&0x00f0) == 0x0040) {
 						scsi_select_ = true;
 						push_scsi_output();
@@ -525,7 +514,7 @@ public:
 							if(basic_is_active_) {
 								*value &= roms_[int(ROM::BASIC)][address & 16383];
 							}
-						} else if(rom_write_masks_[active_rom_] && !(elksd_lock7_ && active_rom_ == 7 && (address & 16383) < 0x3600)) {
+						} else if(rom_write_masks_[active_rom_] && !(elksd_lock7_ && active_rom_ == 7 && (address & 16383) < 0x3600)) {	// clkh
 #ifdef CLK_HEADLESS
 							if(swram_write_hook) swram_write_hook(uint8_t(active_rom_), address, *value);
 #endif
@@ -721,9 +710,6 @@ private:
 
 		if(int(slot) < 16) {
 			rom_inserted_[int(slot)] = true;
-#ifdef CLK_HEADLESS
-			rom_image_[int(slot)] = true;	// clkh: a ROM's image (the DFS's slot is writeable too)
-#endif
 		}
 	}
 
@@ -775,7 +761,6 @@ private:
 
 	// Things that directly constitute the memory map.
 	uint8_t roms_[16][16384];
-	bool elksd_ = false;		// clkh: ELKSDLAYOUT: &FC82 is there
 	bool elksd_lock7_ = false;	// clkh: ELKSDLAYOUT: the bottom 13.5K of slot 7 (MMFS) locked
 	bool rom_inserted_[16] = {false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false};
 	bool rom_write_masks_[16] = {false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false};
@@ -835,13 +820,10 @@ private:
 	std::function<bool(uint16_t, uint8_t, uint8_t, uint8_t)> os_trap;	// an opcode fetch at &FFxx (PC, A, X, Y): true = served by the host (RTS)
 	std::function<void(uint16_t, uint8_t, uint8_t)> opcode_hook;		// every opcode fetch: PC, paged slot, S
 	std::function<void(uint8_t, uint16_t, uint8_t)> swram_write_hook;	// a store into sideways RAM: slot, address, value
-	std::function<void(uint16_t, bool, int)> io_access_hook;		// every bus cycle at &FC00-&FEFF: address, write, its cycles
 	std::function<void(uint16_t, bool, bool, int)> ram_access_hook;		// every main-RAM bus cycle: address, write, opcode fetch, its cycles
 	std::function<void(uint64_t, int, uint8_t)> sound_hook;	// clkh: a write to &FE06 or &FE07: the cycle (2 MHz), 6 or 7, the value
-	std::function<void(uint8_t)> fe05_hook;	// clkh: a write to &FE05 (the value)
 	std::function<void(uint16_t, uint8_t)> ram_write_hook;			// a store into main RAM: address, value
 	int count_from_line = 200;
-	bool rom_image_[16] = {};	// clkh: the slots that hold a ROM's image (the others: sideways RAM, or empty)
 	uint64_t total_cycles = 0;	// clkh: 2 MHz cycles run (each bus cycle's length, stretched or not)
 #endif
 

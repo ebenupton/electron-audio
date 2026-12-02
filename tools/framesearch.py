@@ -20,19 +20,19 @@ the JMP (table) that picks the variant; a variant ends with a JMP back.
 cv() searches every order of the items, exhaustively, for a common block and
 fifteen variants that take exactly 128 cycles.  lpt3.py reads the results
 from data/frames and turns them into code; run by itself this file makes
-those two files again (a few seconds):
+those two files again:
 
-  frame-x23b.json   the ordinary frame: four variable-rate voices, volume
-                    tables on voices 2 and 3
-  frame-drum.json   the drum frame: voice 2 steps one sample a frame,
-                    tables on voices 0, 2 and 3
+  ordinary.json   the ordinary frame: four variable-rate voices, volume
+                  tables on voices 2 and 3
+  drum.json       the drum frame: voice 2 steps one sample a frame, tables
+                  on voices 0, 2 and 3
 
 Both have voice 1 fetched from the mixer's own bank (a fast fetch).  A file
 holds tc and te (the cycles at which the common block starts and ends), the
 common block's items in order (W: a write to &FE07), each level's variant,
 and which voices keep their fraction and step in memory cells.
 
-  lp128gen.py [--out DIR]
+  framesearch.py [--out DIR]
 """
 import argparse, json, os
 
@@ -275,7 +275,7 @@ def cv(tables, cells, fast=(), fix=None, jp=5):
 
 # name: (cv()'s arguments, the sets of cell voices to try in order)
 FRAMES = {
-    "x23b": (dict(fast=(1,), tables=(2, 3)), [(3,), (2, 3), (0, 2, 3)]),
+    "ordinary": (dict(fast=(1,), tables=(2, 3)), [(3,), (2, 3), (0, 2, 3)]),
     "drum": (dict(fast=(1,), tables=(0, 2, 3), fix=2), [(3,), (0, 3), (0, 1, 3)]),
 }
 
@@ -291,13 +291,13 @@ def search(name):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "frames"))
+    ap = argparse.ArgumentParser(description="Searches for the two frames and writes them as JSON (see the top of this file).")
+    ap.add_argument("--out", help="where to write them (default data/frames)", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "frames"))
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     for name in FRAMES:
         fr = search(name)
         if fr is None:
             raise SystemExit("%s: no fit" % name)
-        json.dump(fr, open(os.path.join(a.out, "frame-%s.json" % name), "w"))
-        print("frame-%s.json: common block %d..%d" % (name, fr["tc"], fr["te"]), flush=True)
+        json.dump(fr, open(os.path.join(a.out, "%s.json" % name), "w"))
+        print("%s.json: common block %d..%d" % (name, fr["tc"], fr["te"]), flush=True)

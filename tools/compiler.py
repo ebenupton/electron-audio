@@ -35,28 +35,28 @@ frame B (the drum on the fixed-rate voice, tables on all three).
 
 Pitch.  A held frame moves no pointer, so a note would play flat by the share
 of held frames in its life.  Each note's step is raised to make up for that:
-by the factor data/lpt3-pmap.json gives for it (a note is named
-"row,channel"), or by PITCH if it is not there.  pitchmap() measures the
-factors from a pass.
+by the factor data/pitch.json gives for it (a note is named "row,channel"),
+or by PITCH if it is not there.  pitchmap() measures the factors from a pass.
 
 The model is exact: lev[] is the level of every frame as the player will play
 it, and lpt3.py --check compares it with the emulator trip by trip.  plog and
-meta record where each channel is in its original sample in every frame, for
-the reference (lpref.py); with log=True the address every voice reads in
-every frame is kept too, for lpopt.py.
+meta record where each channel is in its original sample in every frame;
+with log=True the address every voice reads in every frame is kept too.
+Both are for optimise.py.
 """
 import json, math, os, re
 import numpy as np
 from scipy import signal
 
-import lpt, song
-from lpt import MAIN0, MAIN1, SIL, NATIVE, DRUMS, BANKSMP, BV, FRAMES
-from song import PAULA
+import common, song
+from common import MAIN0, MAIN1, SIL, NATIVE, DRUMS, BANKSMP, BV, FRAMES
+from song import PAULA, FM
 
 RF = 2500                       # frames a row
 PITCH = 1.0092                  # the step correction for a note the pitch map does not have: the tune's average
-PMAPFILE = os.path.join(lpt.DATA, "lpt3-pmap.json")
-USEDFILE = os.path.join(lpt.DATA, "lpt3-used.json")     # {sample: the bytes of it the tune ever reads}: the rest is not stored (lpcov.py)
+PMAPFILE = os.path.join(common.DATA, "pitch.json")
+USEDFILE = os.path.join(common.DATA, "used.json")       # {sample: the bytes of it to store}: the tune reads no further (used.py)
+BYTESFILE = os.path.join(common.DATA, "bytes.npz")      # the stored sample bytes, as optimise.py chose them
 MUTE_TONAL, MUTE_DRUM = 40, 20  # a note that cannot have a table is played as stored if its volume is at least this, else not at all
 # The pad chords need three notes at reduced volume, and the ordinary frame has two tables.  Two more copies of
 # the pad, with the volumes in the bytes, are played on the plain voice:
@@ -70,23 +70,22 @@ BURST = 4                       # held frames in a run of at least this many are
 
 class Compiler:
     """Compiler(pl, sym): pl the player (lpt3.Player), sym its symbols.  nrows: only the first rows of the song.
-    opt: lpopt.py's file of stored bytes (None: the values computed here, at the gain pre).  pmap: the pitch map.
-    whole: every sample whole and no fade-in copy (lpcov.py --whole).  log: keep the read log."""
+    computed: the stored bytes as computed here, not data/bytes.npz.  pmap: the pitch map.  whole: every sample
+    whole and no fade-in copy (used.py --whole).  log: keep the read log."""
 
-    def __init__(self, pl, sym, nrows=None, opt=None, pre=3.0, pmap=PMAPFILE, whole=False, log=False):
-        self.pl, self.sym, self.pre = pl, sym, pre
+    def __init__(self, pl, sym, nrows=None, computed=False, pmap=PMAPFILE, whole=False, log=False):
+        self.pl, self.sym = pl, sym
         self.pmap = json.load(open(pmap)) if pmap and os.path.exists(pmap) else {}
         self.keep = {} if whole else json.load(open(USEDFILE))
         self.fader = 0 if whole else FADER
-        self.C = song.Cfg
-        self.sg = sg = song.song(self.C)
+        self.sg = sg = song.song()
         self.rows = sg["rows"][:nrows] if nrows else sg["rows"]
         self.vix = {v: i for i, v in enumerate(sg["vols"])}
         self.npages = (0xC000 - sym["STRM0S"]) // 256        # stream pages a bank
         self.limit = 250                                    # bytes of a stream page used
-        self.tabs, self.tabdata, self.opttab = {}, [], None # volume tables: (v, nat) -> index; their bytes
+        self.tabs, self.tabdata = {}, []                    # volume tables: (v, nat) -> index; their bytes
         self.table(64, 64)
-        self.LT = lpt.leveltab(self.C, pre)
+        self.LT = common.leveltab()
         # ---- memory: M is the Electron's, as the mixer sees it
         self.makemem(sg)
         self.M = M = np.zeros(65536, np.uint8)
@@ -94,21 +93,18 @@ class Compiler:
         M[MAIN0 - len(self.gap):MAIN0] = np.frombuffer(self.gap, np.uint8)
         M[self.SILB:self.SILB + len(self.bmem)] = np.frombuffer(bytes(self.bmem), np.uint8)
         M[SIL:SIL + 256] = 32
-        if opt:                                             # lpopt.py's result: every sample byte, the volume tables, the level table
-            z = np.load(opt)
+        if not computed:
+            z = np.load(BYTESFILE)
             fixed = np.ones(65536, bool)
             for si in list(self.info.values()) + list(self.binfo.values()) + [self.copy]:
                 fixed[si["base"]:si["base"] + si["n"]] = False
             fixed[SIL:SIL + 256] = False
-            assert (z["M"][fixed] == M[fixed]).all(), "%s is not for this layout of the samples" % opt
+            assert (z["M"][fixed] == M[fixed]).all(), "data/bytes.npz is not for this layout of the samples"
             M[~fixed] = z["M"][~fixed]
             M[SIL:SIL + 256] = 32
             self.bmem = bytearray(M[self.SILB:self.SILB + len(self.bmem)].tobytes())
             self.memb = M[MAIN0:MAIN1].tobytes()
             self.gap = M[MAIN0 - len(self.gap):MAIN0].tobytes()
-            self.opttab = z["TAB"]
-            self.tabdata[0] = self.opttab[0].astype(np.uint8)
-            self.LT = z["LT"].astype(int)
         # ---- the model's state
         nf = int(len(self.rows) * RF) + 400000
         self.lev = np.full(nf, 7, np.int8)                  # the level of every frame
@@ -156,19 +152,19 @@ class Compiler:
         """The mixer's bank: a silent page, then channel 0's samples.  Main RAM from the end of the start code to
         &7FFF: the pad's two pre-scaled copies, then the other samples."""
         lm = np.frombuffer(sg["mem"], np.uint8)
-        sc = lambda q7, v: lpt.scale(q7, v, v, self.pre).tobytes()
+        sc = lambda q7, v: common.scale(q7, v, v).tobytes()
         self.SILB = SMPB = self.sym["SMPB"]
         bm, self.binfo = bytearray([32] * 256), {}
         for s in BANKSMP:
             sm = sg["smp"][s]
-            a = sm["addr"] - song.Cfg.base
+            a = sm["addr"] - song.BASE
             self.binfo[s] = dict(base=SMPB + len(bm), n=sm["n"], loop=None, nat=64)
             bm += sc(lm[a:a + sm["n"]], 64)
         assert len(bm) <= 0xC000 - SMPB, "the mixer's bank: samples %d bytes, room for %d" % (len(bm), 0xC000 - SMPB)
         self.bmem = bm
         # ---- the pad's copy: its attack and the rest of the first row at volume COPYA, then a turn of the loop at COPYV
         sm = sg["smp"][3]
-        a, (ls, ll) = sm["addr"] - song.Cfg.base, sm["loop"]
+        a, (ls, ll) = sm["addr"] - song.BASE, sm["loop"]
         q = lm.astype(float) - 64.0
         lc = int(round(ll * COPYR))                             # the copy's loop: a whole number of bytes
         g = math.gcd(lc, ll)
@@ -181,7 +177,7 @@ class Compiler:
         # row late, where the fade leaves silence.
         copyb = b""
         if self.fader:
-            exb = PAULA / FADEP * sm["ratio"] / sg["FM"]        # stored bytes of the pad a frame, for that note
+            exb = PAULA / FADEP * sm["ratio"] / FM        # stored bytes of the pad a frame, for that note
             ok = [k * RF * exb for k in range(len(FADE) + 1)]
             src = np.concatenate([q[a:a + ls]] + [q[a + ls:a + ls + ll]] * 4)
             lcb = int(round(ll * self.fader))
@@ -194,8 +190,8 @@ class Compiler:
                 copyb += sc(64.0 + yb[cut[k - 1]:cut[k]], FADE[k])
             copyb += sc(64.0 + yb[cut[-1]:cut[-1] + lcb], FADE[-1])
         # ---- the layout
-        self.sblen = len(lpt.startblock(0)[0])
-        g0 = lpt.PARK0 + self.sblen
+        self.sblen = len(common.startblock(0)[0])
+        g0 = common.PARK0 + self.sblen
         img = bytearray(copy + copyb)
         self.copy = dict(base=g0, n=n, ls=pre, loop=None, nat=COPYV, wrap=True, rate=rate)
         if self.fader:
@@ -203,7 +199,7 @@ class Compiler:
         self.info = {}
         for s in (3, 6, 4, 5, 2):
             sm = sg["smp"][s]
-            a = sm["addr"] - song.Cfg.base
+            a = sm["addr"] - song.BASE
             nat = NATIVE.get(s, 64)
             n = sm["loop"][0] + sm["loop"][1] if sm["loop"] else min(sm["n"], self.keep.get(str(s), 1 << 20))
             self.info[s] = dict(base=g0 + len(img), n=n, loop=sm["loop"], nat=nat)
@@ -229,7 +225,7 @@ class Compiler:
         if k not in self.tabs:
             self.tabs[k] = len(self.tabs)
             assert len(self.tabs) <= 16, "volume tables"
-            self.tabdata.append(lpt.voltable(*k) if self.opttab is None else self.opttab[len(self.tabs) - 1].astype(np.uint8))
+            self.tabdata.append(common.voltable(*k))
         return k
 
     def taddr(self, k):
@@ -446,7 +442,7 @@ class Compiler:
             if v >= nt["thr"] and self.free(plain) is not None:
                 self.stats["loud"] = self.stats.get("loud", 0) + 1
                 return self.free(plain)
-            if self.fader and nt["s"] == 3 and nt["life"][:len(FADE)] == FADE and abs(nt["ex"] / (PAULA / FADEP * self.sg["smp"][3]["ratio"] / self.sg["FM"] * 256) - 1) < 1e-6:
+            if self.fader and nt["s"] == 3 and nt["life"][:len(FADE)] == FADE and abs(nt["ex"] / (PAULA / FADEP * self.sg["smp"][3]["ratio"] / FM * 256) - 1) < 1e-6:
                 nt["defer"] = True                  # (row(): it starts on the fade's copy when its volume first rises)
                 return None
             self.stats["muted"] = self.stats.get("muted", 0) + 1
@@ -541,7 +537,7 @@ class Compiler:
             life = self.life[(r, c)]
             nt = dict(c=c, s=s, n=n, nat=nat, vix=self.vix[v], step=song.step16(self.sg, s, p), voice=None, off=0, key=(r, c), life=life,
                       needs=any(x != nat for x in life if x > 0) or life[0] == 0, thr=MUTE_DRUM if s in DRUMS else MUTE_TONAL)
-            nt["ex"] = PAULA / p * self.sg["smp"][s]["ratio"] / self.sg["FM"] * 256         # the exact step
+            nt["ex"] = PAULA / p * self.sg["smp"][s]["ratio"] / FM * 256         # the exact step
             nt["corr"] = self.pmap.get("%d,%d" % (r, c), PITCH)
             if nt["step"] < 256 and nt["corr"] != 1.0:
                 nt["step"] = min(255, int(round(nt["ex"] * nt["corr"])))
@@ -628,7 +624,7 @@ class Compiler:
         self.restore()
         self.f0 = self.f                        # the first frame after the start's records
         r = 0
-        endt = self.f0 + int(nrows * RF) + int(song.FS / self.C.T)
+        endt = self.f0 + int(nrows * RF) + int(FM)
         while True:
             while r < nrows and not self.rows[r]:
                 r += 1                          # (a row with nothing in it needs no event)
@@ -666,7 +662,7 @@ class Compiler:
 
     def pitchmap(self):
         """({note: the factor its step wants}, two lines on this pass's pitch errors in cents, weighted by each
-        note's length x volume).  Also sets perr: a tuple for each note (lptune.py)."""
+        note's length x volume).  Also sets perr: a tuple for each note (tune.py)."""
         for v in list(self.pseg):
             self.pclose(v)
         hf = np.array(self.hfr, np.int64)

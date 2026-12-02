@@ -3,33 +3,33 @@
 
 A voice steps a whole number of 256ths of a stored byte each frame, so a note
 is in tune only as far as its ideal step, raised to make up for the held
-frames in its life, is near a whole number.  From one run of the compiler
-this prints, for each tonal sample, the pitch error as built and the
-multipliers of its stored rate that would give the least error with the held
-frames as they are now (rms and worst, in cents, weighted by each note's
-length and volume), with what each would cost in bytes.
+frames in its life, is near a whole number.  For each tonal sample this
+prints the pitch error as built and the multipliers of its stored rate that
+would give the least error with the held frames as they are (rms and worst,
+in cents, weighted by each note's length and volume), with their cost in
+bytes.
 
-A multiplier near 1.00000 at the head of a sample's list means there is
-nothing to gain.  Otherwise put the new rate in song.py (Cfg.rho, or
-Cfg.looplen for the pad, whose rate is set by its stored loop's length), run
-the pitch-map passes again (see the README) and then this again: changing a
-rate moves the page steps, and so the held frames.
+A multiplier of 1.00000 at the head of a list means there is nothing to
+gain.  A changed rate goes in song.py (RHO, or LOOPLEN for the pad); it moves the
+page steps, and so the held frames: measure the pitch map again (lpt3.py
+--pmap) and run this again.
 
-  lptune.py
+  tune.py
 """
-import collections
+import argparse, collections
 import numpy as np
 
-import lpt3, lpt
+import lpt3, common
 
 
 def main():
-    pl, sym, cp = lpt3.compile_song()       # (the stored bytes' values do not matter here: the computed ones)
+    argparse.ArgumentParser(description="Which stored rates would put the tune's notes nearest to whole steps (see the top of this file).").parse_args()
+    pl, sym, cp = lpt3.compile_song()
     print(cp.pitchmap()[1])
     print("free: main RAM %d bytes, the mixer's bank %d" % (cp.free_main, 0xC000 - sym["SMPB"] - len(cp.bmem)))
     by = collections.defaultdict(list)
     for (r, ch, s, st, ex, h, n, vol, e) in cp.perr:
-        if s in lpt.DRUMS or st >= 256 or vol == 0:
+        if s in common.DRUMS or st >= 256 or vol == 0:
             continue
         by[s].append((ex / (1 - h), n * vol, e))
     for s, L in sorted(by.items()):
