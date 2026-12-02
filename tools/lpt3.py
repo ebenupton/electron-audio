@@ -41,6 +41,7 @@ are in common.py.
   lpt3.py --pmap FILE      the pitch map from FILE, which is then rewritten
                            with this pass's measurements
   lpt3.py --listing 7      both frames' code with cycle counts
+  lpt3.py --variants       every variant of both frames, one line each
 
 Only the first writes the disc in the repository's root; the others leave
 theirs in build/lpt3.
@@ -452,6 +453,28 @@ def listing(pl, level):
         print()
 
 
+def variants(pl):
+    """Every variant of both frames on one line, in the order it runs.  BCC/INC is the eight-cycle pointer step."""
+    for m, md in pl.frames.items():
+        print("%s frame" % ("ordinary" if m == "A" else "drum"))
+        for v in range(NL):
+            out = []
+            for l in md.seqs[v].L:
+                l = re.sub(r"([a-z0-9])%s\b" % m, r"\1", l.strip()).replace(" + ", "+")
+                if l.startswith(("ASSERT", ".bk")):
+                    continue
+                if l.startswith("BCC"):
+                    out.append("BCC/")
+                elif out and out[-1] == "BCC/":
+                    out[-1] += l
+                elif l.startswith("NOP :"):
+                    out.append("NOP×%d" % l.count("NOP"))
+                else:
+                    out.append(l.split(" S_v")[0])
+            print("V%-3d %s" % (v, " │ ".join(out)))
+        print()
+
+
 def trips(t7, v7, after=0):
     """The trips in the emulator's log from cycle after on: (the cycle each begins, its length, well-formed or not)."""
     i = np.flatnonzero((v7 == OFF) & (t7 > after))
@@ -547,6 +570,7 @@ def main():
     ap.add_argument("--check-picker", action="store_true", help="run the disc in the emulator, SPACE pressed after each set of pips in turn")
     ap.add_argument("--wav", action="store_true", help="the model's output, 30-75 s: previews/lost-patrol.wav")
     ap.add_argument("--pmap", help="read the pitch map from this file and write this pass's measurements back to it")
+    ap.add_argument("--variants", action="store_true", help="print every variant of both frames, one line each, and stop")
     ap.add_argument("--listing", type=int, metavar="LEVEL", choices=range(NL), help="print both frames (common block and this level's variant) with cycle counts, and stop")
     a = ap.parse_args()
     picker = not a.no_picker
@@ -556,6 +580,8 @@ def main():
         ap.error("--check-picker checks the disc with the picker")
     if a.listing is not None:
         return listing(Player(), a.listing)
+    if a.variants:
+        return variants(Player())
     pl, sym, cp = compile_song(a.rows or None, pmap=a.pmap or compiler.PMAPFILE)
     print("mixer's bank: code and tables %d bytes, samples %d, %d free; main RAM %d bytes free; in every bank %d bytes of code" % (
         sym["SMPB"] - 0x8000, len(cp.bmem), 0xC000 - sym["SMPB"] - len(cp.bmem), cp.free_main, sym["STRM0S"] - 0x8000))

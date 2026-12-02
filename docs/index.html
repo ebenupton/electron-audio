@@ -40,6 +40,8 @@ section{display:flex;flex-direction:column;gap:1rem}
 .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
 code{font-family:var(--mono);font-size:.9em;background:var(--panel);padding:.05em .3em;border-radius:3px}
 pre{margin:0;font-family:var(--mono);font-size:.82rem;line-height:1.5;background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:.9rem 1rem;overflow-x:auto;tab-size:4}
+h3{font-family:var(--body);font-weight:600;font-size:1.02rem;margin:.3rem 0 0}
+pre.tight{font-size:.7rem;padding:.8rem .8rem}
 pre .c{color:var(--muted)}
 pre .w{color:var(--signal);font-weight:500}
 pre .l{color:var(--accent)}
@@ -206,6 +208,79 @@ ol{margin:0;padding-left:1.4rem;display:flex;flex-direction:column;gap:.45rem}
   185        INC f3A + 1
   191        JMP commonA              <span class="c">; 66 + 128 = 194</span></pre>
   <p>Both ways through a pointer step take eight cycles and leave the carry set, so every add meets a known carry and the stored step allows for it.</p>
+  <p>The drum frame at the same level:</p>
+<pre>       <span class="l">.commonB</span>
+   66        <span class="l">.f0B</span> LDY &amp;0100         <span class="c">; voice 0: main RAM, through a table</span>
+   71        <span class="l">.v0B</span> LDA VOL, Y
+   75        <span class="l">.f1B</span> ADC SMPB          <span class="c">; voice 1: the mixer&#x27;s own bank</span>
+   79        <span class="l">.f2B</span> LDY &amp;0100         <span class="c">; voice 2: the drum, through a table</span>
+   85        <span class="l">.v2B</span> ADC VOL, Y
+   89        <span class="l">.f3B</span> LDY &amp;0100         <span class="c">; voice 3: through a table</span>
+   95        <span class="l">.v3B</span> ADC VOL, Y
+   99        LDY #OFF
+  101        STA jvB + 1            <span class="c">; the sum picks the variant</span>
+  105        LDA frc3B              <span class="c">; voice 3: fraction and step in memory cells</span>
+  109        ADC stc3B
+  113        BCC nc3_cB
+  115        INC f3B + 1
+  121        STA frc3B
+  125        <span class="l">.fr0B</span> LDA #0           <span class="c">; voice 0</span>
+  127        <span class="l">.st0B</span> ADC #127
+  129        BCC nc0_cB
+  131        INC f0B + 1
+  137        STA fr0B + 1
+  141        <span class="l">.fr1B</span> LDA #0           <span class="c">; voice 1: its store and carry are left to the variant</span>
+  143        <span class="l">.st1B</span> ADC #127
+       <span class="l">.ctailB</span>
+  145        STY ULA_MC             <span class="c">; the trip begins</span>
+  151        LDY #ON
+  153  <span class="l">.jvB</span> JMP (VTABB + sum)
+       <span class="l">.V7B</span>
+  158        STA fr1B + 1
+  162        BCC nc1_v7B
+  164        INC f1B + 1
+  170        DEX
+  172        STY ULA_MC             <span class="c">; the trip ends</span>
+  177        BEQ S_v7B              <span class="c">; an event is due</span>
+  179        INC f2B + 1            <span class="c">; the drum: one sample a frame, nothing else</span>
+  185        NOP : NOP : NOP        <span class="c">; the drum frame&#x27;s only idle cycles</span>
+  191        JMP commonB            <span class="c">; 66 + 128 = 194</span></pre>
+  <p>Voice 2 has no fraction and no add, only the <code>INC</code> in the variant, which pays for the third table fetch in the common block.</p>
+  <h3>All fifteen variants, one line each</h3>
+  <p>A variant's normal path in order; the jump back to the common block is left off and <code>BCC/INC</code> is the eight-cycle pointer step. The <code>STY ULA_MC</code> write moves two cycles later with each level and the search reorders the other work around it.</p>
+  <p><strong>Ordinary frame</strong></p>
+<pre class="tight">V0   <span class="w">STY ULA_MC</span> │ STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V1   DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V2   STA fr2+1 │ <span class="w">STY ULA_MC</span> │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V3   STA fr2+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V4   STA fr2+1 │ LDA frc3 │ <span class="w">STY ULA_MC</span> │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V5   STA fr2+1 │ LDA frc3 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V6   STA fr2+1 │ LDA frc3 │ ADC stc3 │ <span class="w">STY ULA_MC</span> │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V7   STA fr2+1 │ LDA frc3 │ ADC stc3 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA frc3 │ BCC/INC f3+1
+V8   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ <span class="w">STY ULA_MC</span> │ BCC/INC f3+1 │ DEX │ BEQ
+V9   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ BCC/INC f3+1
+V10  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ DEX │ BEQ │ <span class="w">STY ULA_MC</span> │ BCC/INC f3+1
+V11  STA fr2+1 │ LDA frc3 │ ADC stc3 │ BCC/INC f3+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA frc3
+V12  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ <span class="w">STY ULA_MC</span> │ DEX │ BEQ
+V13  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ
+V14  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ NOP │ <span class="w">STY ULA_MC</span> │ BNE common</pre>
+  <p><strong>Drum frame</strong></p>
+<pre class="tight">V0   <span class="w">STY ULA_MC</span> │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V1   DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V2   STA fr1+1 │ <span class="w">STY ULA_MC</span> │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V3   STA fr1+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V4   STA fr1+1 │ DEX │ BEQ │ <span class="w">STY ULA_MC</span> │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V5   STA fr1+1 │ INC f2+1 │ <span class="w">STY ULA_MC</span> │ BCC/INC f1+1 │ DEX │ BEQ │ NOP×3
+V6   STA fr1+1 │ BCC/INC f1+1 │ <span class="w">STY ULA_MC</span> │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V7   STA fr1+1 │ BCC/INC f1+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ INC f2+1 │ NOP×3
+V8   STA fr1+1 │ BCC/INC f1+1 │ DEX │ BEQ │ <span class="w">STY ULA_MC</span> │ INC f2+1 │ NOP×3
+V9   STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ <span class="w">STY ULA_MC</span> │ DEX │ BEQ │ NOP×3
+V10  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ NOP×3
+V11  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ <span class="w">STY ULA_MC</span> │ NOP×3
+V12  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP │ <span class="w">STY ULA_MC</span> │ NOP×2
+V13  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×2 │ <span class="w">STY ULA_MC</span> │ NOP
+V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <span class="w">STY ULA_MC</span></pre>
+  <p>Level 14 of the ordinary frame sits directly in front of the common block and ends with the write and <code>BNE common</code>, so nothing can delay its write.</p>
 </section>
 
 <section>

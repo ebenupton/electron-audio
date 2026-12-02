@@ -121,6 +121,100 @@ each instruction starts at (`lpt3.py --listing 7`):
 Both ways through a pointer step take eight cycles and leave the carry set,
 so every add meets a known carry and the stored step allows for it.
 
+The drum frame at the same level:
+
+```
+       .commonB
+   66        .f0B LDY &0100         ; voice 0: main RAM, through a table
+   71        .v0B LDA VOL, Y
+   75        .f1B ADC SMPB          ; voice 1: the mixer's own bank
+   79        .f2B LDY &0100         ; voice 2: the drum, through a table
+   85        .v2B ADC VOL, Y
+   89        .f3B LDY &0100         ; voice 3: through a table
+   95        .v3B ADC VOL, Y
+   99        LDY #OFF
+  101        STA jvB + 1            ; the sum picks the variant
+  105        LDA frc3B              ; voice 3: fraction and step in memory cells
+  109        ADC stc3B
+  113        BCC nc3_cB
+  115        INC f3B + 1
+  121        STA frc3B
+  125        .fr0B LDA #0           ; voice 0
+  127        .st0B ADC #127
+  129        BCC nc0_cB
+  131        INC f0B + 1
+  137        STA fr0B + 1
+  141        .fr1B LDA #0           ; voice 1: its store and carry are left to the variant
+  143        .st1B ADC #127
+       .ctailB
+  145        STY ULA_MC             ; the trip begins
+  151        LDY #ON
+  153  .jvB JMP (VTABB + sum)
+       .V7B
+  158        STA fr1B + 1
+  162        BCC nc1_v7B
+  164        INC f1B + 1
+  170        DEX
+  172        STY ULA_MC             ; the trip ends
+  177        BEQ S_v7B              ; an event is due
+  179        INC f2B + 1            ; the drum: one sample a frame, nothing else
+  185        NOP : NOP : NOP        ; the drum frame's only idle cycles
+  191        JMP commonB            ; 66 + 128 = 194
+```
+
+Voice 2 has no fraction and no add, only the `INC` in the variant, which pays
+for the third table fetch in the common block.
+
+### All fifteen variants, one line each
+
+A variant's normal path in order (`lpt3.py --variants`); the jump back to the
+common block is left off and `BCC/INC` is the eight-cycle pointer step. The
+`STY ULA_MC` write moves two cycles later with each level and the search
+reorders the other work around it.
+
+**Ordinary frame**
+
+```
+V0   STY ULA_MC │ STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V1   DEX │ STY ULA_MC │ BEQ │ STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V2   STA fr2+1 │ STY ULA_MC │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V3   STA fr2+1 │ DEX │ STY ULA_MC │ BEQ │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V4   STA fr2+1 │ LDA frc3 │ STY ULA_MC │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V5   STA fr2+1 │ LDA frc3 │ DEX │ STY ULA_MC │ BEQ │ ADC stc3 │ STA frc3 │ BCC/INC f3+1
+V6   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STY ULA_MC │ STA frc3 │ BCC/INC f3+1 │ DEX │ BEQ
+V7   STA fr2+1 │ LDA frc3 │ ADC stc3 │ DEX │ STY ULA_MC │ BEQ │ STA frc3 │ BCC/INC f3+1
+V8   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ STY ULA_MC │ BCC/INC f3+1 │ DEX │ BEQ
+V9   STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ DEX │ STY ULA_MC │ BEQ │ BCC/INC f3+1
+V10  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ DEX │ BEQ │ STY ULA_MC │ BCC/INC f3+1
+V11  STA fr2+1 │ LDA frc3 │ ADC stc3 │ BCC/INC f3+1 │ DEX │ STY ULA_MC │ BEQ │ STA frc3
+V12  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ STY ULA_MC │ DEX │ BEQ
+V13  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ STY ULA_MC │ BEQ
+V14  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ NOP │ STY ULA_MC │ BNE common
+```
+
+**Drum frame**
+
+```
+V0   STY ULA_MC │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V1   DEX │ STY ULA_MC │ BEQ │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V2   STA fr1+1 │ STY ULA_MC │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V3   STA fr1+1 │ DEX │ STY ULA_MC │ BEQ │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V4   STA fr1+1 │ DEX │ BEQ │ STY ULA_MC │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
+V5   STA fr1+1 │ INC f2+1 │ STY ULA_MC │ BCC/INC f1+1 │ DEX │ BEQ │ NOP×3
+V6   STA fr1+1 │ BCC/INC f1+1 │ STY ULA_MC │ INC f2+1 │ DEX │ BEQ │ NOP×3
+V7   STA fr1+1 │ BCC/INC f1+1 │ DEX │ STY ULA_MC │ BEQ │ INC f2+1 │ NOP×3
+V8   STA fr1+1 │ BCC/INC f1+1 │ DEX │ BEQ │ STY ULA_MC │ INC f2+1 │ NOP×3
+V9   STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ STY ULA_MC │ DEX │ BEQ │ NOP×3
+V10  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ STY ULA_MC │ BEQ │ NOP×3
+V11  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ STY ULA_MC │ NOP×3
+V12  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP │ STY ULA_MC │ NOP×2
+V13  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×2 │ STY ULA_MC │ NOP
+V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ STY ULA_MC
+```
+
+Level 14 of the ordinary frame sits directly in front of the common block and
+ends with the write and `BNE common`, so nothing can delay its write.
+
 ### Events are obeyed in held frames
 
 The frame can only increment a pointer's low byte. A pointer's next page, a
@@ -218,6 +312,7 @@ one microphone position.
     python3 tools/lpt3.py --rows 40 --no-picker --check    # the first 40 rows: a quick test
     python3 tools/lpt3.py --wav                  # the model's output: previews/lost-patrol.wav
     python3 tools/lpt3.py --listing 7            # both frames with cycle counts
+    python3 tools/lpt3.py --variants             # every variant, one line each
 
 The disc rebuilds byte for byte. Only the first command writes it; other
 builds stay in `build/lpt3/`. A passing check prints `RESULT: every trip
