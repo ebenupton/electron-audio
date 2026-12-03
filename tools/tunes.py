@@ -22,7 +22,7 @@ import os, sys
 
 TUNES = {
     "lost-patrol": dict(
-        title="Lost Patrol", mod="mods/lost patrol (theme).mod", disc="electron-lost-patrol.ssd", preview=(30.0, 75.0),
+        title="Lost Patrol", disctitle="LPT2", mod="mods/lost patrol (theme).mod", disc="electron-lost-patrol.ssd", preview=(30.0, 75.0),
         prep="fixed", frames=("A", "B"), blocks=False, gain=3.0,
         drums=(2, 4, 5),                    # the samples stored at the mix rate
         banksmp=(1, 2),                     # channel 0's samples: in the mixer's bank
@@ -47,7 +47,7 @@ TUNES = {
         frozen=(4,),                        # samples the optimiser leaves as computed: the kick
         passes=None),                       # the pitch map is given (data/lost-patrol/pitch.json): its passes go round a cycle of two and do not come to it
     "woodland": dict(
-        title="Woodland", mod="mods/woodland.mod", disc="electron-woodland.ssd", preview=None,
+        title="Woodland", disctitle="WOODLAND", mod="mods/woodland.mod", disc="electron-woodland.ssd", preview=None,
         prep="auto", frames=("A",), blocks=True, gain=3.0,
         drums=(),
         bankch=0,                           # the channel played by the mixer-bank voice, which has no volume table: the one whose volume changes least

@@ -223,6 +223,7 @@ def disc(cp, code, sym, flag, picker, path):
             len(imgs), PARK, NPARK, PARK0, sym["sbank"], sym["STRM0S"] + 255, len(sym["MF"]), 1 if picker else 0, max(1, len(sel)),
             1 if BLOCKS else 0, cfg))
     fx = [a - 0x8000 + 0x2000 for a in sym["MF"]]
+    open(os.path.join(OUT, "loader_title.asm"), "w").write('    EQUS "%s"\n' % CFG["title"].upper())
     open(os.path.join(OUT, "loader_tab.asm"), "w").write(
         ".fixlo EQUB " + ", ".join("&%02X" % (a & 255) for a in fx) + "\n.fixhi EQUB " + ", ".join("&%02X" % (a >> 8) for a in fx) + "\n"
         + (".bfiximg EQUB " + ", ".join("%d" % i for a, i in cp.bfix) + "\n" if BLOCKS else ""))
@@ -232,7 +233,7 @@ def disc(cp, code, sym, flag, picker, path):
     files = [("!BOOT", 0, 0, b"*RUN LTLOAD\r"), ("LTLOAD", 0x0900, 0x0900, open(os.path.join(OUT, "loader.bin"), "rb").read())]
     files += [("LTB%d" % i, 0x2000, 0x2000, bytes(im)) for i, im in enumerate(imgs)]
     files.append(("LTM", LOSPLIT, LOSPLIT, cp.memb[LOSPLIT - MAIN0:]))
-    ssd.make(path, "LPT2", 3, files)
+    ssd.make(path, CFG["disctitle"], 3, files)
     return len(imgs)
 
 
