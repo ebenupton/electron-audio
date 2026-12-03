@@ -16,8 +16,7 @@ the ULA's one square-wave channel at fifteen levels.
 Both players put out 15 levels, 1 µs apart, on a 31.25 kHz carrier, and mix
 four voices in 128 cycles. Each disc needs seven 16K banks of sideways RAM.
 
-Both discs have been played on a real Electron (3 December 2026). Woodland's
-disc has since had its two titles changed and nothing else.
+Both discs have been played on a real Electron (3 December 2026).
 `recordings/lost-patrol.wav` (175.6 s) and `recordings/woodland.wav`
 (234.4 s) are those takes: 48 kHz mono, a RØDE PodMic USB in front of the
 Electron's speaker. Each recording's envelope follows the model for the whole
