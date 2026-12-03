@@ -4,12 +4,22 @@
 \ Finds the sideways RAM banks (16K of RAM with no ROM in it, aliases counted
 \ once) and needs NBANKS of them.  Loads each image LTBn at &2000, patches it,
 \ copies it into its bank and checks the copy by a sum.  Image 0 is the
-\ mixer's bank: it is given the number of the first stream bank.  The others
-\ are stream banks: each is given the mixer's bank number wherever a handler
-\ pages back to it (loader_tab.asm), and the number of the next stream bank
-\ as its BANK record's argument.  The last bank also carries main RAM from
-\ &0200 (the start code, then samples): the filing system needs low memory
-\ until the last file is in.
+\ mixer's bank: it is given the number of the bank where the stream starts.
+\ The others are stream banks: each is given the mixer's bank number wherever
+\ a handler pages back to it (loader_tab.asm), and a bank number as its BANK
+\ record's argument.  The last bank also carries main RAM from &0200 (the
+\ start code, then samples): the filing system needs low memory until the
+\ last file is in.
+\
+\ BLOCKS = 0 (Lost Patrol): one linear stream.  The stream starts in image 1
+\ and each stream bank's BANK record names the next image's bank.  The
+\ parked memory has an image to itself, which the last stream bank is given:
+\ the song plays once.
+\ BLOCKS = 1 (Woodland): the stream is an order in the last image (DIRIMG)
+\ and blocks in the images before it.  The stream starts in the order's
+\ bank, every BANK record names the order's bank, and each of the order's
+\ CALL records is given the bank of its block (loader_tab.asm: bfiximg).
+\ The order's own BANK record names its own bank: the song goes round.
 \
 \ Then LTM (the rest of the samples) is loaded where it lives, the palette is
 \ set to black (the samples are in screen memory) and, with interrupts off
@@ -25,7 +35,8 @@
 \ Assembled by tools/common.py (disc), which writes the two included files.
 \ ============================================================================
 
-INCLUDE "build/lpt3/loader_cfg.asm"     \ NBANKS, PARK (in the last bank: main RAM from PARKTO), NPARK (pages), SBANK, BARG, NFIX, SELECT, SELLEN
+INCLUDE "build/lpt3/loader_cfg.asm"     \ NBANKS, PARK (in the last bank: main RAM from PARKTO), NPARK (pages), SBANK, BARG, NFIX, SELECT, SELLEN,
+                                        \ BLOCKS and, with it, DIRIMG, NBFIX, BF0
 
 OSWRCH = &FFEE
 OSCLI  = &FFF7
@@ -119,6 +130,25 @@ ORG &0900
     STA (ptr, X)
     DEY
     BPL fx
+IF BLOCKS
+    LDA idx                  \ the order's image (the last): each of its CALL records is given its block's bank
+    CMP #DIRIMG
+    BNE nofx
+    LDA #LO(BF0) : STA ptr   \ (they are six bytes apart in one page)
+    LDA #HI(BF0) : STA ptr + 1
+    LDY #0
+.bfx
+    LDX bfiximg, Y
+    LDA good, X
+    LDX #0
+    STA (ptr, X)
+    CLC : LDA ptr : ADC #6 : STA ptr
+    INY
+    CPY #NBFIX
+    BNE bfx
+.nofx
+    LDX #DIRIMG              \ every stream bank's BANK record goes to the order's bank, where the stream starts
+ELSE
 .nofx
     LDX idx                  \ the next image's bank (after the last image, the first stream bank's).  When the
                              \ parked memory has an image to itself the last stream bank is given that one,
@@ -128,6 +158,7 @@ ORG &0900
     BNE nw
     LDX #1
 .nw
+ENDIF
     LDA good, X
     LDY idx
     BNE ns
@@ -152,7 +183,13 @@ ORG &0900
     INC idx
     LDA idx
     CMP #NBANKS
+IF BLOCKS
+    BEQ ldone
+    JMP ld
+.ldone
+ELSE
     BNE ld
+ENDIF
     JMP go
 .vbad
     LDX #LO(m_bad) : LDY #HI(m_bad) : JSR prs

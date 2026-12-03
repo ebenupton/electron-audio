@@ -1,43 +1,50 @@
-"""What the build stands on: the player's constants, the stored bytes'
-scaling, straight-line code with its cycle count, the start code and the
-pips, the disc, the emulator run.
+"""What the build stands on, for either tune: the player's constants and the
+tune's (from tunes.py), the stored bytes' scaling, the level table,
+straight-line code with its cycle count, the start code and the pips, the
+disc, the emulator run, the model's output as a sound file.
 """
 import json, os, re, subprocess, sys
 import numpy as np
 
 import framesearch as G
 import ssd
-from song import FS
+from song import FS, GAIN            # GAIN: the stored bytes' gain (at 3 a voice clips at a third of full scale)
+from tunes import TUNE, CFG
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 OUT = os.path.join(ROOT, "build", "lpt3")       # everything generated on the way to a disc
 DATA = os.path.join(ROOT, "data")
+TDATA = os.environ.get("TUNEDATA") or os.path.join(DATA, TUNE)       # this tune's pitch map, trim and bytes ($TUNEDATA: another folder for them)
 BEEBASM = os.environ.get("BEEBASM", os.path.expanduser("~/elite-electron-tools/beebasm"))
 CLKH = os.environ.get("CLKH", os.path.join(ROOT, "clkh", "build", "clkh"))
 ROMS = os.environ.get("ELK_ROMS", os.path.expanduser("~/elite-electron-roms"))
 
 ON, OFF = 0x32, 0x36            # &FE07: sound mode, and the mode a trip visits
 NL = 15                         # output levels
-GAIN = 3.0                      # the stored bytes' gain: a voice clips at a third of full scale
 F = 128                         # cycles a frame
 MAIN0, MAIN1 = 0x0400, 0x8000   # main RAM's samples: from the end of the start code (below MAIN0) to MAIN1
 PARK0 = 0x0200                  # main RAM from here to LOSPLIT is carried in the last bank until the loader has finished
 LOSPLIT = 0x1E00
 SIL = 0x0100                    # the main-RAM voices' silent page: the stack page, filled by the start code
-NATIVE = {3: 59}                # the volume a sample is stored at (else 64)
-DRUMS = (2, 4, 5)
-BANKSMP = (1, 2)                # channel 0's samples: in the mixer's bank
+NATIVE = CFG.get("native", {})  # the volume a sample is stored at, where the tune gives one
+DRUMS = CFG["drums"]            # the samples stored at the mix rate
+BANKSMP = CFG.get("banksmp", ())        # fixed(): channel 0's samples, which lie in the mixer's bank
 BV = 1                          # the voice that fetches from the mixer's bank (channel 0)
-FRAMES = {"A": dict(frame="ordinary.json", tab=(2, 3), fix=None),        # the ordinary frame: tables on voices 2 and 3
-          "B": dict(frame="drum.json", tab=(0, 2, 3), fix=2)}           # the drum frame: voice 2 at one sample a frame
+FRAMEDEFS = {"A": dict(frame="ordinary.json", tab=(2, 3), fix=None),     # the ordinary frame: tables on voices 2 and 3
+             "B": dict(frame="drum.json", tab=(0, 2, 3), fix=2)}        # the drum frame: voice 2 at one sample a frame
+FRAMES = {m: FRAMEDEFS[m] for m in CFG["frames"]}                       # the frames this tune's player has
+BLOCKS = CFG["blocks"]          # the stream stored a pattern at a time and played through an order (compiler.py)
 SELPAD = 17                     # cycles from the display sync to the first pip: puts tick 0's cuts where the player's are
+
+
+TRIMOUT = os.path.join(OUT, "trim-%s.json" % TUNE)       # where a check leaves the trim it measured
 
 
 def trim():
     """The NOPs before the first frame that put the writes at the right phase after the display sync:
-    build/lpt3/trim.json if a check has measured it, else data/trim.json."""
-    for f in (os.path.join(OUT, "trim.json"), os.path.join(DATA, "trim.json")):
+    build/lpt3/trim-<tune>.json if a check has measured it, else the tune's trim.json."""
+    for f in (TRIMOUT, os.path.join(TDATA, "trim.json")):
         if os.path.exists(f):
             return json.load(open(f))["dly"]
     return 0
@@ -192,8 +199,10 @@ def startblock(flag, picker=False):
 
 # ------------------------------------------------------------------ the disc
 def disc(cp, code, sym, flag, picker, path):
-    """The bank images (the compiler's, and one more for the low part of main RAM: the start code, then samples),
-    the loader assembled for them, and the disc.  Returns the number of banks."""
+    """The bank images, the loader assembled for them, and the disc.  The images are the compiler's; the low part of
+    main RAM (the start code, then samples) is parked at the top of the last, or in one more if the last has no
+    room.  A stream in blocks (the order's bank is the last) also gives the loader the address of each CALL
+    record's bank byte and the image of its block.  Returns the number of banks."""
     imgs = cp.images(code)
     NPARK = (LOSPLIT - PARK0) // 256
     PARK = 0xC000 - 256 * NPARK                 # the parked memory is at the top of the last bank, the picker in the page below
@@ -204,12 +213,19 @@ def disc(cp, code, sym, flag, picker, path):
     imgs[-1] = bytearray(imgs[-1])
     imgs[-1][PARK - 256 - 0x8000:PARK - 256 - 0x8000 + len(sel)] = sel
     imgs[-1][PARK - 0x8000:] = sb + cp.gap + cp.memb[:LOSPLIT - MAIN0]
+    cfg = ""
+    if BLOCKS:
+        assert len(imgs) == len(cp.banks) + 1, "the order's bank has no room for the parked memory"
+        assert all(a == cp.bfix[0][0] + 6 * k for k, (a, i) in enumerate(cp.bfix)) and (cp.bfix[0][0] & 255) + 6 * len(cp.bfix) < 256
+        cfg = "DIRIMG = %d\nNBFIX = %d\nBF0 = &%04X\n" % (len(imgs) - 1, len(cp.bfix), cp.bfix[0][0] - 0x8000 + 0x2000)
     open(os.path.join(OUT, "loader_cfg.asm"), "w").write(
-        "NBANKS = %d\nPARK = &%04X\nNPARK = %d\nPARKTO = &%04X\nSBANK = &%04X\nBARG = &%04X\nNFIX = %d\nSELECT = %d\nSELLEN = %d\n" % (
-            len(imgs), PARK, NPARK, PARK0, sym["sbank"], sym["STRM0S"] + 255, len(sym["MF"]), 1 if picker else 0, max(1, len(sel))))
+        "NBANKS = %d\nPARK = &%04X\nNPARK = %d\nPARKTO = &%04X\nSBANK = &%04X\nBARG = &%04X\nNFIX = %d\nSELECT = %d\nSELLEN = %d\nBLOCKS = %d\n%s" % (
+            len(imgs), PARK, NPARK, PARK0, sym["sbank"], sym["STRM0S"] + 255, len(sym["MF"]), 1 if picker else 0, max(1, len(sel)),
+            1 if BLOCKS else 0, cfg))
     fx = [a - 0x8000 + 0x2000 for a in sym["MF"]]
     open(os.path.join(OUT, "loader_tab.asm"), "w").write(
-        ".fixlo EQUB " + ", ".join("&%02X" % (a & 255) for a in fx) + "\n.fixhi EQUB " + ", ".join("&%02X" % (a >> 8) for a in fx) + "\n")
+        ".fixlo EQUB " + ", ".join("&%02X" % (a & 255) for a in fx) + "\n.fixhi EQUB " + ", ".join("&%02X" % (a >> 8) for a in fx) + "\n"
+        + (".bfiximg EQUB " + ", ".join("%d" % i for a, i in cp.bfix) + "\n" if BLOCKS else ""))
     r = subprocess.run([BEEBASM, "-i", "src/loader.asm"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
         sys.exit(r.stdout + r.stderr)
@@ -248,6 +264,7 @@ def ticks(lev):
 
 
 def wav(cp, path, t0, t1):
+    t1 = min(t1, cp.nf * 4 / FS)
     """The model's output from t0 to t1 seconds as a 44.1 kHz file: what the ULA puts out, before the speaker."""
     import wave
     from scipy import signal

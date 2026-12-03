@@ -30,10 +30,15 @@ level table and the volume tables are fixed.
 The reference follows the player's positions, so no figure here can see a
 wrong pitch, a late note or a dropped note.
 
-  optimise.py log            compile with the read log: build/optimise/log.npz
-  optimise.py run            anneal, then descend: build/optimise/cur.npz
+The tune is --tune NAME (default: $TUNE, else lost-patrol); its files are in
+build/optimise/<tune>/ and data/<tune>/.  Both preparations are read
+(song.py): fixed(), with volumes 0 to 64 and the pad's copy, and auto(), with
+volumes in eighths of each sample's own and three stores.
+
+  optimise.py log            compile with the read log: log.npz
+  optimise.py run            anneal, then descend: cur.npy
   optimise.py score [FILE]   signal over error, dB (no FILE: bytes as computed)
-  optimise.py ship           build/optimise/cur.npz -> data/bytes.npz
+  optimise.py ship           cur.npy -> data/<tune>/bytes.npy
 """
 import argparse, json, os, sys, time
 import numpy as np
@@ -42,9 +47,12 @@ from scipy import signal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
-OUT = os.path.join(ROOT, "build", "optimise")
-LOG, CUR = os.path.join(OUT, "log.npz"), os.path.join(OUT, "cur.npz")
-BYTES = os.path.join(ROOT, "data", "bytes.npz")
+sys.path.insert(0, HERE)
+import tunes
+from tunes import TUNE, CFG
+OUT = os.path.join(ROOT, "build", "optimise", TUNE)
+LOG, CUR = os.path.join(OUT, "log.npz"), os.path.join(OUT, "cur.npy")
+BYTES = os.path.join(os.environ.get("TUNEDATA") or os.path.join(ROOT, "data", TUNE), "bytes.npy")
 RESPONSE = os.path.join(ROOT, "data", "response.json")
 FS, T, NL = 62500.0, 4, 15
 FM = FS / T                             # frames a second
@@ -54,12 +62,14 @@ LP = 7000.0                             # the reference's low-pass, Hz
 FIT = 5.0                               # the gain and offset are fitted on frames within this many levels of rest ...
 GNOM = 15.75                            # ... taking this many levels to a unit of the reference
 PFLOOR, PWIN = 0.01, 1.0                # the passage weighting's floor and window
-DMAX, FROZEN = 2, (4,)                  # the trust region (FROZEN: the kick)
+DMAX, FROZEN = 2, CFG["frozen"]         # the trust region (FROZEN: the tune's samples kept as computed)
 BLK, ETOL, DC = 16, 0.25, 1
 ANNEAL = (150, 3.0, 1)                  # sweeps, starting temperature, seed
 DESCEND = (12, 0.0, 2)
 SPAN = 2                                # descent tries each byte this far either side
 SPANS = (("whole tune", 0, 1e9), ("0-10 s", 0, 10), ("40-70 s", 40, 70))
+STORES = {"bank": 0, "main": 1, "hi": 2}
+FIXED = CFG["prep"] == "fixed"
 
 
 # ------------------------------------------------------------------ the reference
@@ -69,26 +79,26 @@ def positions(cp):
     sg, nf = cp.sg, cp.nf
     plog, meta = cp.plog[:nf + 1], cp.meta[:nf + 1]
     vols = np.array(sg["vols"])
-    smp, pos, vol = np.zeros((nf, 4), np.int8), np.zeros((nf, 4)), np.zeros((nf, 4), np.int8)
+    smp, pos, vol = np.zeros((nf, 4), np.int8), np.zeros((nf, 4)), np.zeros((nf, 4), np.float32)
     for c in range(4):
         nt = meta[:nf, c, 0]
         for note in np.unique(nt):
             if note < 0:
                 continue
             s = sg["notes"][note][0]
-            sm = sg["smp"][s]
+            sm = song.info(sg, note)
             idx = np.flatnonzero(nt == note)
             nxt = np.minimum(idx + 1, len(plog) - 1)
-            adv = (plog[nxt, c] - plog[idx, c]) / 256.0 / sm["ratio"]
+            adv = (plog[nxt, c] - plog[idx, c]) / 256.0 / sm["rho"]
             cont = (meta[nxt, c, 0] == note) & (adv >= 0) & (adv < 64)
             fr = (plog[idx, c] & 255) / 256.0
             seg = np.concatenate([[0], np.cumsum(~cont[:-1] | (np.diff(idx) != 1))])
             mfr = (np.bincount(seg, fr) / np.bincount(seg))[seg]
-            pp = (plog[idx, c] / 256.0 - mfr - sm["addr"]) / sm["ratio"] + 0.5
-            if sm.get("oloop"):
-                ls, ll = sm["oloop"]
+            pp = (plog[idx, c] / 256.0 - mfr - sm["addr"]) / sm["rho"] + 0.5
+            if sg["oloop"][s]:
+                ls, ll = sg["oloop"][s]
                 pp = np.where(pp >= ls + ll, ls + np.mod(pp - ls, ll), pp)
-            smp[idx, c], pos[idx, c], vol[idx, c] = s, pp, vols[meta[idx, c, 1]]
+            smp[idx, c], pos[idx, c], vol[idx, c] = s, pp, vols[meta[idx, c, 1]] * (1.0 if FIXED else sm["vol"] / 8.0)     # (auto(): volumes are eighths of the sample's own)
     return smp, pos, vol
 
 
@@ -121,7 +131,7 @@ def tickref(smp, pos, vol, sg):
         adv = np.zeros(nf)
         d_ = p_c[1:] - p_c[:-1]
         for s in np.unique(s_c[s_c > 0]):                       # (a loop's wrap is a step forward)
-            lp = sg["smp"][int(s)].get("oloop")
+            lp = sg["oloop"][int(s)]
             if lp:
                 m = (s_c[:-1] == s) & (d_ < 0)
                 d_ = np.where(m & (d_ + lp[1] >= 0) & (d_ + lp[1] < 64), d_ + lp[1], d_)
@@ -129,9 +139,9 @@ def tickref(smp, pos, vol, sg):
         adv[:-1] = np.where(cont, d_, 0.0)
         for s in np.unique(s_c[s_c > 0]):
             idx = np.flatnonzero(s_c == s)
-            d = np.asarray(sg["smp"][int(s)]["orig"], np.float64)
+            d = np.asarray(sg["orig"][int(s)], np.float64)
             cs = np.concatenate([[0.0], np.cumsum(d)])
-            lp = sg["smp"][int(s)].get("oloop")
+            lp = sg["oloop"][int(s)]
             for k in range(4):
                 A = p_c[idx] + adv[idx] * (k - 0.5) / 4
                 w = adv[idx] / 4
@@ -147,20 +157,21 @@ def tickref(smp, pos, vol, sg):
 
 
 def makelog():
-    import lpt3
+    import lpt3, song
+    globals()["song"] = song
     pl, sym, cp = lpt3.compile_song(computed=True, log=True)
     nf = cp.nf
     x = tickref(*positions(cp), cp.sg).astype(np.float32)
     opt = np.zeros(65536, bool)
-    sof = np.zeros(65536, np.int8)                  # the sample each byte belongs to (7: the pad's copy)
-    for s, si in list(cp.info.items()) + list(cp.binfo.items()) + [(7, cp.copy)]:
+    sof = np.zeros(65536, np.int8)                  # the stored copy each byte belongs to: 32 * its store + its sample
+    for s, si in list(cp.info.items()) + list(cp.binfo.items()) + ([(7, cp.copy)] if FIXED else []):       # (7: the pad's copy)
         opt[si["base"]:si["base"] + si["n"]] = True
-        sof[si["base"]:si["base"] + si["n"]] = s
+        sof[si["base"]:si["base"] + si["n"]] = s if FIXED else 32 * STORES[s[0]] + s[1]
     slip = np.zeros((3, NL), np.int8)
-    for i, m in enumerate("AB"):
+    for i, m in enumerate(pl.frames):
         for j in pl.frames[m].slip:
             slip[i + 1, j] = 1
-    np.savez(LOG, alog=cp.alog[:nf], tlog=cp.tlog[:nf], heldf=cp.heldf[:nf], svcf=cp.svcf[:nf], lev=cp.lev[:nf], x=x,
+    np.savez(LOG, alog=cp.alog[:nf], tlog=cp.tlog[:nf], heldf=cp.heldf[:nf], svcf=cp.svcf[:nf], fixf=cp.fixf[:nf], lev=cp.lev[:nf], x=x,
              M=cp.M, TAB=np.array(cp.tabdata), LT=np.array(cp.LT), opt=opt, sof=sof, slip=slip)
     print("%d frames, %d of them held; %d sample bytes to choose; levels 0 and 14 in %.2f%% and %.2f%% of frames" % (
         nf, int(cp.heldf[:nf].sum()), int(opt.sum()), 100 * (cp.lev[:nf] == 0).mean(), 100 * (cp.lev[:nf] == 14).mean()))
@@ -397,14 +408,17 @@ class State:
         self.nf, self.nrm = nf, nrm
         self.f0 = int(nrm[0])                       # (the frames before it hold the start level: left out)
         self.fs = nrm.astype(np.int64)
-        self.fe = np.concatenate([nrm[1:], [nf]]).astype(np.int64)
+        brk = np.flatnonzero(~held | z["fixf"].astype(bool))        # (a JV record's level is its own: the run ends there)
+        self.fe = np.concatenate([brk, [nf]])[np.searchsorted(brk, nrm, "right")].astype(np.int64)
+        self.own = ~z["fixf"].astype(bool)
+        self.own[:self.f0] = False
         self.A = np.ascontiguousarray(z["alog"][nrm]).astype(np.int32)
         self.TL = np.ascontiguousarray(z["tlog"][nrm]).astype(np.int8)
         self.svc = z["svcf"][nrm].astype(np.int8)
         self.slip = z["slip"].astype(np.int64)
         self.opt = z["opt"]
         self.B0 = (z["M"] >> 1).astype(np.int64)    # the bytes as computed, in 5-bit steps
-        M = np.load(path)["M"] if path else z["M"]
+        M = np.load(path) if path else z["M"]
         assert (M[~self.opt] == z["M"][~self.opt]).all(), "the file is not for this layout of the samples"
         self.B = (M >> 1).astype(np.int64)
         self.TAB = (z["TAB"][:, 0::2] >> 1).astype(np.int64)
@@ -447,7 +461,7 @@ class State:
         """The trust region about the computed bytes."""
         D = np.full(65536, DMAX, np.int64)
         for s in FROZEN:
-            D[self.z["sof"] == s] = 0
+            D[self.z["sof"] % 32 == s] = 0
         self.blo, self.bhi = np.maximum(self.B0 - D, 0), np.minimum(self.B0 + D, 31)
         assert ((self.B >= self.blo) & (self.B <= self.bhi)).all(), "the file's bytes are outside the trust region"
         sof = self.z["sof"].astype(np.int64)
@@ -479,9 +493,8 @@ class State:
             k += np.where(t < 0, b, self.TAB[np.maximum(t, 0), b])
         self.kc = k
         L = self.LT[k]
-        lev = np.zeros(self.nf, np.int64)
-        lev[:self.f0] = self.z["lev"][:self.f0]
-        lev[self.f0:] = np.repeat(L, self.fe - self.fs)
+        lev = self.z["lev"].astype(np.int64)
+        lev[self.own] = np.repeat(L, self.fe - self.fs)
         lev[self.fs] = L + self.slip[self.svc, L]
         return lev
 
@@ -493,7 +506,7 @@ class State:
     def save(self, path):
         M = self.z["M"].copy()
         M[self.opt] = (2 * self.B[self.opt]).astype(np.uint8)
-        np.savez_compressed(path, M=M)
+        np.save(path, M)
 
     def score(self):
         """Signal (the target about its offset) over error, dB, as plain power ratios."""
@@ -543,8 +556,9 @@ def run():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Chooses the stored sample bytes against an Amiga 500 reference (see the top of this file).")
+    tunes.argument(ap)
     ap.add_argument("cmd", choices=["log", "run", "score", "ship"], help="log: compile with the read log; run: search from the bytes as computed; "
-                    "score: signal over error; ship: copy the result to data/bytes.npz")
+                    "score: signal over error; ship: copy the result to data/<tune>/bytes.npy")
     ap.add_argument("file", nargs="?", help="score: the file of bytes (default: as computed)")
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
@@ -555,6 +569,6 @@ if __name__ == "__main__":
     elif a.cmd == "ship":
         import shutil
         shutil.copyfile(CUR, BYTES)
-        print("wrote data/bytes.npz")
+        print("wrote %s" % os.path.relpath(BYTES, ROOT))
     else:
         State(a.file).score()

@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""The Lost Patrol player: generates its 6502, compiles the song, writes the
-disc and checks it.
+"""The player: generates its 6502, compiles the tune's song, writes the disc
+and checks it.
 
 The player mixes four voices every 128 cycles and makes one trip a frame on
-the ULA's carrier.  The song switches between two frames:
+the ULA's carrier.  It has the frames its tune names (tunes.py: frames):
 
-  A   four variable-rate voices, volume tables on voices 2 and 3
+  A   the ordinary frame: four variable-rate voices, volume tables on voices
+      2 and 3
   B   the drum frame: voices 0, 1 and 3 variable-rate, voice 2 at exactly
       one sample a frame (an INC), volume tables on voices 0, 2 and 3
 
-Each is a common block and fifteen variants, from the frame search's results
-(framesearch.py, data/frames).  Around them this file generates:
+Lost Patrol's player has both and its song switches between them; Woodland's
+has A alone.  Each is a common block and fifteen variants, from the frame
+search's results (framesearch.py, data/frames).  Around them this file
+generates:
 
   the event's way out   when the frame counter runs out the variant finishes
                         its work and goes to svc: page the stream bank in,
@@ -29,22 +32,26 @@ Each is a common block and fifteen variants, from the frame search's results
 The song's side is compiler.py; the start code, the disc and the emulator run
 are in common.py.
 
-  lpt3.py                  the disc: electron-lost-patrol.ssd
+  lpt3.py                  the disc: electron-<tune>.ssd
+  lpt3.py --tune NAME      the tune, lost-patrol or woodland (default: $TUNE,
+                           else lost-patrol); goes with any of the others
+  lpt3.py --no-install     the disc built and left in build/lpt3
   lpt3.py --no-picker      without the pips: the player starts by itself, on
                            tick 0 (or, with --flag 1, tick 1)
   lpt3.py --no-picker --check     ... run in the emulator: every trip
-                           against the model
+                           against the model, and the trim measured
   lpt3.py --check-picker   the disc in the emulator, SPACE pressed after
                            each set of pips in turn
-  lpt3.py --wav            the model's output: previews/lost-patrol.wav
+  lpt3.py --wav            the model's output: previews/<tune>.wav
   lpt3.py --rows N         only the first N rows of the song (a quick test)
   lpt3.py --pmap FILE      the pitch map from FILE, which is then rewritten
                            with this pass's measurements
-  lpt3.py --listing 7      both frames' code with cycle counts
-  lpt3.py --variants       every variant of both frames, one line each
+  lpt3.py --listing 7      each frame's code with cycle counts
+  lpt3.py --variants       every variant of each frame, one line each
 
-Only the first writes the disc in the repository's root; the others leave
-theirs in build/lpt3.
+Only a build with the picker, of the whole song, without --pmap and without
+--no-install writes the disc in the repository's root; every build leaves its
+disc in build/lpt3.
 """
 import argparse, json, os, re, shutil, subprocess, sys
 import numpy as np
@@ -52,6 +59,8 @@ import numpy as np
 import framesearch as G
 import common, compiler
 from common import ROOT, OUT, BEEBASM, Seq, ON, OFF, NL, F, SIL, BV, FRAMES
+import tunes
+from tunes import CFG
 
 MANGLE = re.compile(r"\b(common|ctail|jv|f[0-3]|fr[0-3]|st[0-3]|v[0-3]|frc3|stc3|(?:nc|bk)[0-3]_\w+|S_[vxs]\d+|V\d+|HL\d+|VTABL|VTABM|VTAB)\b")
 
@@ -62,8 +71,7 @@ def mangle(lines, m):
 
 
 class Frame:
-    """One of the two frames, from its search result: the code of its common block and variants, and of its
-    records' handlers."""
+    """A frame, from its search result: the code of its common block and variants, and of its records' handlers."""
 
     def __init__(self, name):
         self.name = name
@@ -92,11 +100,12 @@ class Frame:
             elif x.kind == "sum" and "ADC" in x.asm[0]:
                 cy = 0
         assert all(v in (0, 1) for v in self.cin.values()) and self.cin[BV] == 1, self.cin
-        # the records (compiler.py).  NOPL, a one-byte wait of 255 frames, is never sent; taking its handler out
-        # would move the code of the disc that was checked.
+        # the records (compiler.py).  NOPL, a one-byte wait of 255 frames, is sent only for a tune with short_wait;
+        # every player has its handler.  SETP, CALL and ENT are in a player whose stream is in blocks.
         self.kinds = (["PAGE%d" % c for c in range(4)] + ["NOPW", "NOPL"] + ["LO%d" % c for c in range(4)] + ["HI%d" % c for c in range(4)]
                       + ["FR%d" % c for c in self.var] + ["ST%d" % c for c in self.var]
-                      + ["VLO%d" % c for c in self.tab] + ["VHI%d" % c for c in self.tab] + ["JV", "NXA", "NXB", "NXC", "RSA", "RSB", "RSC", "BANK"])
+                      + ["VLO%d" % c for c in self.tab] + ["VHI%d" % c for c in self.tab] + ["JV", "NXA", "NXB", "NXC", "RSA", "RSB", "RSC", "BANK"]
+                      + (["SETP", "CALL", "ENT"] if common.BLOCKS else []))
 
     def item(self, q, it, tag):
         k, c = it.kind, getattr(it, "c", None)
@@ -223,7 +232,7 @@ class Frame:
         tgt.update({"HI%d" % c: "f%d + 2" % c for c in range(4)})
         tgt.update({"FR%d" % c: ("fr%d + 1" % c if c in self.oper else "frc3") for c in self.var})
         tgt.update({"ST%d" % c: ("st%d + 1" % c if c in self.oper else "stc3") for c in self.var})
-        tgt.update(JV="jv + 1", BANK="sbank")
+        tgt.update(JV="jv + 1", BANK="sbank", CALL="sbank", SETP="pcell")
         tgt.update({"VLO%d" % c: "v%d + 1" % c for c in self.tab})
         tgt.update({"VHI%d" % c: "v%d + 2" % c for c in self.tab})
         s, m = Seq(t0), []
@@ -242,25 +251,27 @@ class Frame:
             s.op("INX", "FF"); s.op("STX si", "FFFF"); s.op("LDX #0", "FF")
         elif nm == "RSC":
             s.op("LDA #HI(STRM0S)", "FF"); s.op("STA r0 + 2", "FFFF"); s.op("LDX #253", "FF"); s.op("STX si", "FFFF"); s.op("LDX #0", "FF")
+        elif nm == "ENT":               # a block's bank entered: the readers to the page the order's record left in pcell
+            s.op("LDA pcell", "FFS"); s.op("STA r0 + 2", "FFFF"); s.op("STA r1 + 2", "FFFF"); s.op("STA r2 + 2", "FFFF"); s.op("LDX #0", "FF")
         elif nm == "BANK":
             s.op("LDX #0", "FF"); s.op("STX si", "FFFF")
             m.append(("STY sbank", "FFFF"))
         else:
             s.op("INX", "FF"); s.op("INX", "FF"); s.op("INX", "FF"); s.op("STX si", "FFFF"); s.op("TAX", "FF")
-            m.append(("STY %s" % tgt[nm], "FFFF"))
+            m.append(("STY %s" % tgt[nm], "FFS" if tgt[nm] == "pcell" else "FFFF"))
         return s, m
 
 
 class Player:
-    """Both frames, the held frames and the records' handlers, as one source for the mixer's bank and the
+    """The tune's frames, the held frames and the records' handlers, as one source for the mixer's bank and the
     stream banks."""
 
     def __init__(self):
         self.frames = {m: Frame(m) for m in FRAMES}
         for md in self.frames.values():
             md.build()
-        a, b = self.frames["A"], self.frames["B"]
-        assert (a.tc, a.te, a.Wc, a.tct) == (b.tc, b.te, b.Wc, b.tct), "the two frames' fixed times differ"
+        a = self.frames["A"]
+        assert all((a.tc, a.te, a.Wc, a.tct) == (b.tc, b.te, b.Wc, b.tct) for b in self.frames.values()), "the frames' fixed times differ"
         self.tc, self.te = a.tc, a.te
         self.KINDS = [m + k for m in FRAMES for k in self.frames[m].kinds]
 
@@ -282,20 +293,27 @@ class Player:
         for m, md in self.frames.items():
             for k in md.kinds:
                 parts[m + k] = md.handler(k, t0)
-        ts = max(sq.t for sq, _ in parts.values())
-        while any(ts - sq.t == 1 for sq, _ in parts.values()):
+        LONG = ("ENT",)                 # (a first half that runs into the second's time: it has no second-half work)
+        ts = max(sq.t for k, (sq, _) in parts.items() if k[1:] not in LONG)
+        while any(ts - sq.t == 1 for k, (sq, _) in parts.items() if k[1:] not in LONG):
             ts += 1
+        ref = Seq(ts)
+        ref.op("LDA #0", "FF"); ref.op("STA ULA_PG", "FFFS")
+        T6 = ref.t + 6
         halves, spare = {}, []
         for nm in self.KINDS:
             sq, mm = parts[nm]
             m = nm[0]
-            sq.padto(ts)
+            if sq.t <= ts:
+                sq.padto(ts)
+            else:
+                assert nm[1:] in LONG and not mm, nm
             sq.op("LDA #0", "FF")
             sq.op("STA ULA_PG", "FFFS")
             q = Seq(sq.t)
             for a_, c_ in mm:
                 q.op(a_, c_)
-            q.padto(sq.t + 6)
+            q.padto(T6)
             q.op("CPX #1", "FF")
             q.op("LDA #HI(VTABM)", "FF"); q.op("ADC #0", "FF"); q.op("STA jv + 2", "FFFF")
             q.op("LDY #OFF", "FF")
@@ -340,7 +358,7 @@ class Player:
                 q.padto(tc + F - 3)
                 mb.append(mangle([".HL%d" % j] + q.L + ["    JMP common"], m))
         nh = len(self.KINDS)
-        S = ["\\ LPT3 player (generated by tools/lpt3.py)", "ULA_PG = &FE05 : ULA_CT = &FE06 : ULA_MC = &FE07", "ON = &32 : OFF = &36",
+        S = ["\\ LPT3 player (generated by tools/lpt3.py)", "ULA_PG = &FE05 : ULA_CT = &FE06 : ULA_MC = &FE07", "ON = &32 : OFF = &36", "pcell = &80",
              "ORG &8000", "    JMP init", ".si EQUB 0",
              ".svc", "    LDA sbank", "    STA ULA_PG", "    LDX si", ".r0 LDA STRM0S, X", "    STA jh + 1",
              ".r2 LDY STRM0S + 2, X", ".r1 LDA STRM0S + 1, X", ".jh JMP (HTAB)", ".HTAB"]
@@ -440,7 +458,7 @@ def compile_song(nrows=None, **kw):
 
 
 def listing(pl, level):
-    """Both frames' common blocks and one variant, each instruction with the cycle it starts at (the generator's
+    """Each frame's common block and one variant, each instruction with the cycle it starts at (the generator's
     labels for the pointer steps' ways back left out)."""
     for m, md in pl.frames.items():
         for nm, q, end in ((".common", md.seqs["common"], ".jv JMP (VTAB + sum)"), (".V%d" % level, md.seqs[level], "    JMP common")):
@@ -454,7 +472,7 @@ def listing(pl, level):
 
 
 def variants(pl):
-    """Every variant of both frames on one line, in the order it runs.  BCC/INC is the eight-cycle pointer step."""
+    """Every variant of each frame on one line, in the order it runs.  BCC/INC is the eight-cycle pointer step."""
     for m, md in pl.frames.items():
         print("%s frame" % ("ordinary" if m == "A" else "drum"))
         for v in range(NL):
@@ -493,7 +511,8 @@ def compare(cp, toff, trip, good):
 
 def check(cp, path, nimg, flag, dly):
     """The disc with no picker, run for the song and a third of it again.  Returns True if every trip is the
-    model's, or the trim to try if the first trip is at the wrong phase."""
+    model's, or the trim to try if the first trip is at the wrong phase.  Where the tune goes round, the part of
+    the second pass that the run reaches is compared with the first as well."""
     secs = cp.nf * F / 2e6
     toff, trip, good = trips(*common.emulate(path, 50 + 5 * nimg + int(1.3 * secs))[:2])
     if len(toff) < 1000:
@@ -504,7 +523,7 @@ def check(cp, path, nimg, flag, dly):
         assert d % 2 == 0, ph
         print("   trim: first trip at %d mod 64, want %d: %d more NOPs" % (ph, want, d // 2))
         return dly + d // 2
-    json.dump({"dly": dly}, open(os.path.join(OUT, "trim.json"), "w"))
+    open(common.TRIMOUT, "w").write(json.dumps({"dly": dly}) + "\n")
     n, bad, bg = compare(cp, toff, trip, good)
     print("   clkh: %d trips (%.1f s) of the pass's %d; first at %d mod 64; not %d cycles after the one before: %d; wrong level: %d" % (
         n, n * F / 2e6, cp.nf, ph, F, len(bg), len(bad)))
@@ -562,16 +581,18 @@ def check_picker(cp, path, nimg):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Builds the Lost Patrol disc and checks it in the emulator (see the top of this file).")
+    ap = argparse.ArgumentParser(description="Builds a tune's disc and checks it in the emulator (see the top of this file).")
+    tunes.argument(ap)
     ap.add_argument("--rows", type=int, default=0, help="only the first N rows of the song")
     ap.add_argument("--no-picker", action="store_true", help="no pips: the player starts by itself")
     ap.add_argument("--flag", type=int, default=0, choices=(0, 1), help="with --no-picker: the carrier tick the player cuts")
     ap.add_argument("--check", action="store_true", help="with --no-picker: run the disc in the emulator, every trip against the model")
     ap.add_argument("--check-picker", action="store_true", help="run the disc in the emulator, SPACE pressed after each set of pips in turn")
-    ap.add_argument("--wav", action="store_true", help="the model's output, 30-75 s: previews/lost-patrol.wav")
+    ap.add_argument("--wav", action="store_true", help="the model's output as a sound file: previews/<tune>.wav")
+    ap.add_argument("--no-install", action="store_true", help="leave the disc in build/lpt3: do not copy it to the root")
     ap.add_argument("--pmap", help="read the pitch map from this file and write this pass's measurements back to it")
-    ap.add_argument("--variants", action="store_true", help="print every variant of both frames, one line each, and stop")
-    ap.add_argument("--listing", type=int, metavar="LEVEL", choices=range(NL), help="print both frames (common block and this level's variant) with cycle counts, and stop")
+    ap.add_argument("--variants", action="store_true", help="print every variant of each frame, one line each, and stop")
+    ap.add_argument("--listing", type=int, metavar="LEVEL", choices=range(NL), help="print each frame (common block and this level's variant) with cycle counts, and stop")
     a = ap.parse_args()
     picker = not a.no_picker
     if picker and (a.check or a.flag):
@@ -592,8 +613,14 @@ def main():
     if a.pmap:
         json.dump(pm, open(a.pmap, "w"))
     secs = cp.nf * F / 2e6
-    print("%d frames (%.1f s), %d held (%.0f a second); %d records, %d bytes in %d stream banks (%d pages each)" % (
-        cp.nf, secs, len(cp.recs), len(cp.recs) / secs, len(cp.recs), sum(sum(len(p) for p in b) for b in cp.banks), len(cp.banks), cp.npages))
+    nbytes = sum(sum(len(p) for p in b) for b in cp.banks)
+    if common.BLOCKS:
+        print("%d frames (%.1f s), %d held (%.0f a second); %d records stored, %d bytes; %d pages used of %d in %d block banks, and the order's bank" % (
+            cp.nf, secs, cp.nheld, cp.nheld / secs, len(cp.recs), nbytes, sum(len(b) for b in cp.banks[:-1]), (len(cp.banks) - 1) * cp.npages, len(cp.banks) - 1))
+        print(cp.blockreport)
+    else:
+        print("%d frames (%.1f s), %d held (%.0f a second); %d records, %d bytes in %d stream banks (%d pages each)" % (
+            cp.nf, secs, cp.nheld, cp.nheld / secs, len(cp.recs), nbytes, len(cp.banks), cp.npages))
     hf = np.array([f for f in cp.hfr if f >= cp.f0])
     stall = max(len(r) for r in np.split(hf, np.flatnonzero(np.diff(hf) != 1) + 1))
     print("longest run of held frames in the song: %d (%.1f ms); levels 0 and %d: %.2f%% and %.2f%% of frames" % (
@@ -612,14 +639,16 @@ def main():
         if dly is True:
             break
     print("disc: %s (%d banks)" % (os.path.relpath(path, ROOT), nimg))
+    if nimg > 7:
+        sys.exit("the stream does not fit: %d banks, the machine has 7" % nimg)
     if a.check_picker:
         check_picker(cp, path, nimg)
-    if picker and not a.rows and not a.pmap:
-        shutil.copyfile(path, os.path.join(ROOT, "electron-lost-patrol.ssd"))
-        print("wrote electron-lost-patrol.ssd")
+    if picker and not a.rows and not a.pmap and not a.no_install:
+        shutil.copyfile(path, os.path.join(ROOT, CFG["disc"]))
+        print("wrote %s" % CFG["disc"])
     if a.wav:
-        common.wav(cp, os.path.join(ROOT, "previews", "lost-patrol.wav"), 30.0, 75.0)
-        print("wrote previews/lost-patrol.wav")
+        common.wav(cp, os.path.join(ROOT, "previews", "%s.wav" % common.TUNE), *(CFG["preview"] or (0.0, 1e9)))
+        print("wrote previews/%s.wav" % common.TUNE)
 
 
 if __name__ == "__main__":

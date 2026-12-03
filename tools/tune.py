@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Which stored rates would put the tune's notes nearest to whole steps.
 
+For a tune whose stored rates are given (tunes.py, prep: fixed), which is
+Lost Patrol; Woodland's rates are set by its samples' highest notes.
+
 A voice steps a whole number of 256ths of a stored byte each frame, so a note
 is in tune only as far as its ideal step, raised to make up for the held
 frames in its life, is near a whole number.  For each tonal sample this
@@ -10,20 +13,27 @@ in cents, weighted by each note's length and volume), with their cost in
 bytes.
 
 A multiplier of 1.00000 at the head of a list means there is nothing to
-gain.  A changed rate goes in song.py (RHO, or LOOPLEN for the pad); it moves the
-page steps, and so the held frames: measure the pitch map again (lpt3.py
---pmap) and run this again.
+gain.  A changed rate goes in tunes.py (rho, or looplen for the pad); it
+moves the page steps, and so the held frames: measure the pitch map again
+(lpt3.py --pmap) and run this again.
 
-  tune.py
+  tune.py [--tune NAME]
 """
 import argparse, collections
 import numpy as np
 
+import sys
+
+import tunes
 import lpt3, common
 
 
 def main():
-    argparse.ArgumentParser(description="Which stored rates would put the tune's notes nearest to whole steps (see the top of this file).").parse_args()
+    ap = argparse.ArgumentParser(description="Which stored rates would put the tune's notes nearest to whole steps (see the top of this file).")
+    tunes.argument(ap)
+    ap.parse_args()
+    if tunes.CFG["prep"] != "fixed":
+        sys.exit("tune.py is for a tune whose stored rates are given (prep: fixed); this tune's are set by its highest notes")
     pl, sym, cp = lpt3.compile_song()
     print(cp.pitchmap()[1])
     print("free: main RAM %d bytes, the mixer's bank %d" % (cp.free_main, 0xC000 - sym["SMPB"] - len(cp.bmem)))

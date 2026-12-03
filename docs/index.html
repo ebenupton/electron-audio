@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lost Patrol on a notched carrier</title>
+<title>Two Amiga tunes on a notched carrier</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
@@ -82,19 +82,19 @@ ol{margin:0;padding-left:1.4rem;display:flex;flex-direction:column;gap:.45rem}
 <header>
   <div class="kicker">Acorn Electron · ULA sound</div>
   <h1>The Electron gets fifteen volume levels by cutting slices out of a square wave</h1>
-  <p class="lede">The Acorn Electron has one square-wave sound channel and no volume control. This player puts the four-channel <em>Lost Patrol</em> theme through it, all 175 seconds, mixed as it plays.</p>
+  <p class="lede">The Acorn Electron has one square-wave sound channel and no volume control. These players put two four-channel Amiga tunes through it, mixed as they play: the theme from <em>Lost Patrol</em> and <em>Woodland</em> from <em>Superfrog</em>.</p>
   <div class="facts">
     <div><b>15</b><span>output levels, 1 µs apart</span></div>
     <div><b>15.6 kHz</b><span>mix rate: four voices in 128 cycles</span></div>
-    <div><b>10.2 dB</b><span>signal over error against an Amiga 500 reference, weighted, whole tune</span></div>
-    <div><b>2.6 cents</b><span>rms pitch error</span></div>
+    <div><b>10.2 / 8.8 dB</b><span>signal over error against an Amiga 500 reference, weighted, whole tune: Lost Patrol, Woodland</span></div>
+    <div><b>2.6 / 3.2 cents</b><span>rms pitch error: Lost Patrol, Woodland</span></div>
   </div>
-  <p class="note">This build has been run in a cycle-accurate emulator and checked trip for trip. It has not been played on a real Electron; an earlier build with the same output stage has, picker included.</p>
+  <p class="note">Both discs have been played on a real Electron (3 December 2026). The recordings in <code>recordings/</code> are those takes: 48 kHz mono, a RØDE PodMic USB in front of the Electron's speaker. Each recording's envelope follows the model for the whole tune and Woodland's loop restarts on time. This is a timing check and no listening verdict. SPACE is released as the tune starts, and the key's click is cut from both files: Woodland's first 0.3 s is taken from its second pass, and Lost Patrol's first 0.2 s is room tone, which costs the attack of its first note.</p>
 </header>
 
 <section>
-  <h2>Running the disc</h2>
-  <p>It needs seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for half a minute. The screen then goes black (screen memory holds samples) and the machine plays three pips, pauses for a second, plays three more, and so on round. One set is loud. <strong>Press SPACE in the pause after the loud pips.</strong> The tune plays once. After the other set it is all but silent: load again.</p>
+  <h2>Running a disc</h2>
+  <p>Each disc needs seven 16K banks of sideways RAM. Boot <code>electron-lost-patrol.ssd</code> or <code>electron-woodland.ssd</code> with SHIFT+BREAK. The loader lists the RAM banks it found and loads for half a minute; both discs' loaders head the screen <code>LOST PATROL</code>. The screen then goes black (screen memory holds samples) and the machine plays three pips, pauses for a second, plays three more, and so on round. One set is loud. <strong>Press SPACE in the pause after the loud pips.</strong> Lost Patrol plays its 175 seconds once and ends in silence. Woodland's 234 seconds go round until BREAK. After the other set the tune is all but silent: load again.</p>
 </section>
 
 <section>
@@ -166,9 +166,9 @@ ol{margin:0;padding-left:1.4rem;display:flex;flex-direction:column;gap:.45rem}
     <li><strong>State lives in operands.</strong> A voice's pointer is the address field of its fetch; its fraction and step are immediate operands. No variables, no subroutines.</li>
     <li><strong>Slow memory is costed exactly.</strong> Main RAM and the ULA wait for a slower clock phase; sideways RAM does not. A search tries every order of the work for one that takes exactly 128 cycles.</li>
     <li><strong>Volume is a table or the stored byte.</strong> A plain voice adds its byte. A table voice reads its byte into Y and adds an entry of a volume table.</li>
-    <li><strong>Two frames.</strong> The ordinary frame has four variable-rate voices and two tables. The drum frame steps one voice by exactly one sample, an <code>INC</code>, and spends the saving on a third table.</li>
+    <li><strong>Two frames.</strong> The ordinary frame has four variable-rate voices and two tables. The drum frame steps one voice by exactly one sample, an <code>INC</code>, and spends the saving on a third table. Lost Patrol's player has both and changes frame 198 times. Woodland's player has the ordinary frame alone: the drum frame bought it nothing.</li>
   </ul>
-  <p>The ordinary frame's common block and its variant for level 7, with the cycle each instruction starts at:</p>
+  <p>The ordinary frame's common block and its variant for level 7, with the cycle each instruction starts at. Both players have this code:</p>
 <pre>       <span class="l">.commonA</span>
    66        <span class="l">.f0A</span> LDA &amp;0100           <span class="c">; voice 0: main RAM</span>
    71        <span class="l">.f1A</span> ADC SMPB            <span class="c">; voice 1: the mixer&#x27;s own bank, faster</span>
@@ -208,7 +208,7 @@ ol{margin:0;padding-left:1.4rem;display:flex;flex-direction:column;gap:.45rem}
   185        INC f3A + 1
   191        JMP commonA              <span class="c">; 66 + 128 = 194</span></pre>
   <p>Both ways through a pointer step take eight cycles and leave the carry set, so every add meets a known carry and the stored step allows for it.</p>
-  <p>The drum frame at the same level:</p>
+  <p>Lost Patrol's drum frame at the same level:</p>
 <pre>       <span class="l">.commonB</span>
    66        <span class="l">.f0B</span> LDY &amp;0100         <span class="c">; voice 0: main RAM, through a table</span>
    71        <span class="l">.v0B</span> LDA VOL, Y
@@ -264,7 +264,7 @@ V11  STA fr2+1 │ LDA frc3 │ ADC stc3 │ BCC/INC f3+1 │ DEX │ <span clas
 V12  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ <span class="w">STY ULA_MC</span> │ DEX │ BEQ
 V13  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ <span class="w">STY ULA_MC</span> │ BEQ
 V14  STA fr2+1 │ LDA frc3 │ ADC stc3 │ STA frc3 │ BCC/INC f3+1 │ DEX │ NOP │ <span class="w">STY ULA_MC</span> │ BNE common</pre>
-  <p><strong>Drum frame</strong></p>
+  <p><strong>Drum frame</strong> (Lost Patrol)</p>
 <pre class="tight">V0   <span class="w">STY ULA_MC</span> │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
 V1   DEX │ <span class="w">STY ULA_MC</span> │ BEQ │ STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ NOP×3
 V2   STA fr1+1 │ <span class="w">STY ULA_MC</span> │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3
@@ -285,15 +285,46 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
 
 <section>
   <h2>Events are obeyed in held frames</h2>
-  <p>The frame can only increment a pointer's low byte. A pointer's next page, a note, a volume table, a loop's wrap and a change of frame are events. X counts frames to the next one; at zero the frame holds its level, moves no pointer and spends its time obeying one record of one to three bytes. 182 frames a second are held. Where the write follows the <code>BEQ</code> directly (level 10 in the ordinary frame; 4, 8 and 11 in the drum frame) the frame that leaves for an event plays one level up, and the model knows it.</p>
+  <p>The frame can only increment a pointer's low byte. A pointer's next page, a note, a volume table, a change of pitch, a loop's wrap and a change of frame are events. X counts frames to the next one; at zero the frame holds its level, moves no pointer and spends its time obeying one record of one to three bytes. Lost Patrol holds 182 frames a second and Woodland 195. Where the write follows the <code>BEQ</code> directly (level 10 in the ordinary frame; 4, 8 and 11 in the drum frame) the frame that leaves for an event plays one level up, and the model knows it.</p>
+</section>
+
+<section>
+  <h2>The stream is linear in Lost Patrol and stored by pattern in Woodland</h2>
+  <p>The records lie in stream banks and are read by code at the same addresses in every bank.</p>
+  <p><strong>Lost Patrol</strong> is one run of <span class="num">31,945</span> records, <span class="num">70,329</span> bytes, through five stream banks. Each bank ends with a <code>BANK</code> record that names the next. The last names the seventh bank, which holds no stream, so the tune plays once.</p>
+  <p><strong>Woodland</strong> stores each pattern once. Its 31 positions play 18 patterns, and the build makes 18 blocks: <span class="num">25,370</span> records in <span class="num">55,874</span> bytes serve the <span class="num">45,568</span> held frames of a pass.</p>
+  <ul>
+    <li><strong>The order</strong> is a stream in a bank of its own. For each position it has two records: <code>SETP</code>, the page at which the block starts, and <code>CALL</code>, the block's bank. The loader fills in the bank numbers.</li>
+    <li><strong>A block</strong> is entered through <code>ENT</code>, the first record of its bank, which puts the bank's readers at the page <code>SETP</code> named. It ends with its bank's <code>BANK</code> record, which goes back to the order.</li>
+    <li><strong>The loop.</strong> The order's last record names the order's own bank. Its first page sets every state byte of the player, so the second pass starts as the first did.</li>
+    <li><strong>Entries.</strong> One copy of a block has to serve every position that plays it. The first block, and a block whose pattern follows more than one pattern in the order, starts by cutting every note and setting every state byte. Nine positions are entered with notes sounding and 25 notes are cut short there in each pass.</li>
+  </ul>
   <div class="tw">
   <table>
-    <thead><tr><th>Where</th><th>What</th></tr></thead>
+    <thead><tr><th>Where</th><th>Lost Patrol</th><th>Woodland</th></tr></thead>
     <tbody>
-      <tr><td>The mixer's bank</td><td>both frames, the tables and the handlers (<span class="num">6,144</span> bytes); channel 0's samples (<span class="num">9,934</span>)</td></tr>
-      <tr><td>Five stream banks</td><td><span class="num">70,329</span> bytes of records, read by code at the same addresses in every bank</td></tr>
-      <tr><td>Main RAM to <code>&amp;7FFF</code></td><td>the other samples; idle voices read a silent page in the stack page</td></tr>
-      <tr><td>A seventh bank</td><td>main RAM from <code>&amp;0200</code> to <code>&amp;1DFF</code> and the picker, until the loader has finished with low memory</td></tr>
+      <tr><td>The mixer's bank</td><td>both frames, the tables and the handlers (<span class="num">6,144</span> bytes); a silent page and channel 0's two samples (<span class="num">9,934</span>)</td><td>the frame, the tables and the handlers (<span class="num">3,840</span> bytes); a silent page and channel 0's five samples (<span class="num">12,448</span>)</td></tr>
+      <tr><td>Five stream banks</td><td><span class="num">70,329</span> bytes of records in one run</td><td>18 blocks in 234 of their 300 pages</td></tr>
+      <tr><td>A seventh bank</td><td>main RAM from <code>&amp;0200</code> to <code>&amp;1DFF</code> and the picker, until the loader has finished with low memory</td><td>the order, and the same parked memory</td></tr>
+      <tr><td>Main RAM to <code>&amp;7FFF</code></td><td>the pad's two copies and the other channels' five samples; 79 bytes free</td><td>nine samples (<span class="num">18,314</span> bytes) and three high-rate copies (<span class="num">13,362</span>); 259 bytes free</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Idle voices read a silent page: the stack page in main RAM, and a page of the mixer's bank for its own voice.</p>
+</section>
+
+<section>
+  <h2>Lost Patrol's stored rates are given and Woodland's follow its notes</h2>
+  <p>Voice 1 fetches from the mixer's own bank and has no volume table. It plays channel 0 in both tunes; in Woodland that is the channel whose volume changes least.</p>
+  <div class="tw">
+  <table>
+    <thead><tr><th></th><th>Lost Patrol</th><th>Woodland</th></tr></thead>
+    <tbody>
+      <tr><td>Stored rates</td><td>given: drums at the mix rate, tonal samples at rates that put the notes near whole steps</td><td>each sample's highest note steps 246/256 of a stored byte a frame; no faster than the MOD has it</td></tr>
+      <tr><td>Lengths</td><td>three one-shots kept to the last byte the tune reads</td><td>a one-shot's tail cut where its scaled bytes fall to silence: <span class="num">3,752</span> bytes</td></tr>
+      <tr><td>Extra copies</td><td>two of the pad with their volumes in their bytes, one a fade-in, for the voice with no table</td><td>samples 10, 8 and 9 again at up to twice the rate in main RAM's spare bytes, for the low notes: 514 notes</td></tr>
+      <tr><td>Events</td><td>a row at a time; volumes 0 to 64</td><td>a tick at a time, with slides and vibrato; volumes in eighths of the sample's own</td></tr>
+      <tr><td>High-pass, at a sample's median pitch</td><td>450 Hz; the bass 300 Hz</td><td>300 Hz</td></tr>
     </tbody>
   </table>
   </div>
@@ -303,54 +334,66 @@ V14  STA fr1+1 │ BCC/INC f1+1 │ INC f2+1 │ DEX │ BEQ │ NOP×3 │ <spa
   <h2>The build decides everything in advance</h2>
   <p>The compiler is an exact model of the player.</p>
   <ol>
-    <li><strong>Samples.</strong> Each is high-passed at 450 Hz, below which the speaker gives little, and the bass at 300 Hz, which keeps its tail above the level steps. Each is then resampled. Drums are stored at the mix rate. Tonal samples are stored at rates that put the tune's notes near whole steps. Bytes the tune never reads are dropped.</li>
-    <li><strong>Copies.</strong> The pad's chords need three reduced volumes and the ordinary frame has two tables. Two more copies of the pad carry their volumes in their bytes, one of them a fade-in, and play on the plain voice.</li>
-    <li><strong>Song.</strong> The compiler walks the rows, gives each note a voice, picks the frame and runs the model forward, emitting a record wherever the player needs one.</li>
-    <li><strong>Pitch.</strong> No pointer moves in a held frame, so held frames flatten what is sounding. Each note's step is raised by the share of lone held frames in its life. Runs of four or more are stalls and are left out.</li>
-    <li><strong>Bytes.</strong> The model gives the address every voice reads in every frame. Annealing, then descent, moves the stored bytes towards an Amiga 500 playing the same notes at the player's own positions: each sample value held until the next, as Paula holds it. The error is weighted by the Electron's measured response and the ear, and normalised passage by passage so that the quiet opening counts. A hard trust region holds every byte within two steps of its computed value and every 16 bytes within 0.25 dB of their computed energy. 13.9% of the bytes move.</li>
+    <li><strong>Samples.</strong> Each is high-passed, scaled and resampled as its tune's preparation says.</li>
+    <li><strong>Song.</strong> The compiler walks the rows or ticks, gives each note a voice, picks the frame and runs the model forward, emitting a record wherever the player needs one.</li>
+    <li><strong>Pitch.</strong> No pointer moves in a held frame, so held frames flatten what is sounding. Each note's step is raised by the share of lone held frames in its life. Runs of four or more are stalls and are left out. Woodland's pitch map is four passes from nothing. Lost Patrol's passes fall into a cycle of two, so its map is an input.</li>
+    <li><strong>Bytes.</strong> The model gives the address every voice reads in every frame. Annealing, then descent, moves the stored bytes towards an Amiga 500 playing the same notes at the player's own positions: each sample value held until the next, as Paula holds it. The error is weighted by the Electron's measured response and the ear, and normalised passage by passage so that a quiet passage counts as much as a loud one. A hard trust region holds every byte within two steps of its computed value and every 16 bytes within 0.25 dB of their computed energy. 13.9% of Lost Patrol's bytes move and 9.2% of Woodland's.</li>
     <li><strong>Disc.</strong> The loader finds the banks, fills and checksums them, and hands over to the pips and the start code.</li>
   </ol>
+  <p><code>./build.sh lost-patrol</code> and <code>./build.sh woodland</code> regenerate a tune's data, build its disc, run both emulator checks and compare the disc and every regenerated file with the committed ones, byte for byte. Lost Patrol's pitch map and kept sample lengths are given and checked; everything else is made again from the MOD.</p>
 </section>
 
 <section>
   <h2>Every trip is checked against the model</h2>
   <ul>
-    <li><strong>Emulator, no picker.</strong> All <span class="num">2,735,675</span> trips of the tune fall on their cycle at the model's level.</li>
-    <li><strong>Emulator, the disc.</strong> SPACE is pressed after each set of pips in turn. Each set cuts its own tick, the player starts on the tick chosen, and every trip matches again.</li>
-    <li><strong>The optimiser</strong> reproduces the shipped bytes exactly, in half a minute.</li>
-    <li>A battery of per-instrument measures runs on tools outside the repository.</li>
-    <li>So does a comparison with an independent Amiga rendering of the MOD.</li>
+    <li><strong>Emulator, no picker.</strong> Every trip of the tune falls on its cycle at the model's level: <span class="num">2,735,675</span> in Lost Patrol, <span class="num">3,660,032</span> in Woodland. Woodland's run goes on into the second pass, and the <span class="num">1,924,340</span> frames of it that the run reaches match the first.</li>
+    <li><strong>Emulator, the disc.</strong> SPACE is pressed after each set of pips in turn. Each set cuts its own tick, the player starts on the tick chosen, and every trip matches again, in both tunes.</li>
+    <li><strong>The optimiser</strong> reproduces the shipped bytes exactly.</li>
+    <li><strong>The real machine.</strong> Each recording's envelope follows the model.</li>
   </ul>
 </section>
 
 <section>
-  <h2>Quality figures and limits</h2>
+  <h2>Quality figures, and what each build gives up</h2>
   <p>The power of the Amiga 500 reference over the power of the model's departure from it, frame by frame, in dB.</p>
   <div class="tw">
   <table>
     <thead><tr><th>Bytes, weighting</th><th class="n">Whole tune</th><th class="n">0 to 10 s</th><th class="n">40 to 70 s</th></tr></thead>
     <tbody>
-      <tr><td>Shipped, measured response and ear</td><td class="n">10.23</td><td class="n">4.94</td><td class="n">10.41</td></tr>
-      <tr><td>Shipped, flat 300 to 6000 Hz</td><td class="n">11.26</td><td class="n">6.40</td><td class="n">11.23</td></tr>
-      <tr><td>As computed, measured response and ear</td><td class="n">9.95</td><td class="n">4.70</td><td class="n">9.98</td></tr>
-      <tr><td>As computed, flat</td><td class="n">11.17</td><td class="n">6.30</td><td class="n">11.08</td></tr>
+      <tr><td>Lost Patrol: shipped, measured response and ear</td><td class="n">10.23</td><td class="n">4.94</td><td class="n">10.41</td></tr>
+      <tr><td>Lost Patrol: shipped, flat 300 to 6000 Hz</td><td class="n">11.26</td><td class="n">6.40</td><td class="n">11.23</td></tr>
+      <tr><td>Lost Patrol: as computed, measured response and ear</td><td class="n">9.95</td><td class="n">4.70</td><td class="n">9.98</td></tr>
+      <tr><td>Lost Patrol: as computed, flat</td><td class="n">11.17</td><td class="n">6.30</td><td class="n">11.08</td></tr>
+      <tr><td>Woodland: shipped, measured response and ear</td><td class="n">8.76</td><td class="n">7.76</td><td class="n">8.60</td></tr>
+      <tr><td>Woodland: shipped, flat 300 to 6000 Hz</td><td class="n">9.97</td><td class="n">9.35</td><td class="n">9.92</td></tr>
+      <tr><td>Woodland: as computed, measured response and ear</td><td class="n">8.59</td><td class="n">7.55</td><td class="n">8.40</td></tr>
+      <tr><td>Woodland: as computed, flat</td><td class="n">9.96</td><td class="n">9.41</td><td class="n">9.90</td></tr>
     </tbody>
   </table>
   </div>
-  <p>The reference follows the player's own positions, so these figures cannot see a wrong pitch, a late note or a dropped one; pitch is measured separately (worst note 11.4 cents) and the record counts show no note muted. They see nothing above half the mix rate. The weighting rests on one recording of one Electron from one microphone position.</p>
+  <p>The reference follows the player's own positions and plays the events the player was sent, so these figures cannot see a wrong pitch, a late note, a dropped one or a rounded volume; pitch is measured separately (worst note 11.4 cents in Lost Patrol, 11.6 in Woodland). They see nothing above half the mix rate. The weighting rests on one recording of one Electron from one microphone position.</p>
+  <p>Both mixers read the nearest stored sample, with no interpolation, and both level tables clip: levels 0 and 14 take 1.1% and 1.2% of Lost Patrol's frames, 0.4% and 0.4% of Woodland's. At a busy row up to 21 held frames run together in Lost Patrol (1.3 ms) and 40 in Woodland (2.6 ms).</p>
+  <p><strong>Lost Patrol gives up</strong></p>
   <ul>
-    <li>The tune plays once: the last stream bank is not chained back to the first. The player then crashes with the carrier uncut, which is silence.</li>
-    <li>The mixer reads the nearest stored sample, with no interpolation.</li>
-    <li>The level table clips: levels 0 and 14 take 1.1% and 1.2% of frames.</li>
-    <li>At a busy row up to 21 held frames run together and the output holds for 1.3 ms.</li>
-    <li>Volumes 55, 39 and 23 are played as 56, 40 and 24 to save tables.</li>
-    <li>The kick and the pad's fade-in copy keep their bytes as computed.</li>
+    <li>The loop: the last stream bank is not chained back to the first. The player then runs off the stream with the carrier uncut, which is silence.</li>
+    <li>Volumes 55, 39 and 23, played as 56, 40 and 24 to save tables.</li>
+    <li>Eight changes of volume, which reach a note on a voice with no table. No note is muted.</li>
+    <li>Optimised bytes for the kick and the pad's fade-in copy, which stay as computed.</li>
+  </ul>
+  <p><strong>Woodland gives up</strong></p>
+  <ul>
+    <li>Channel 0's 355 changes of volume: its notes play at their samples' own volumes.</li>
+    <li>Fine volumes on the other channels: whole eighths of the sample's own up to 8 and quarters above, to 18 eighths. <span class="num">1,649</span> are rounded.</li>
+    <li>Every other tick of a volume slide: of <span class="num">2,644</span> changes of volume on channels 1 to 3, <span class="num">1,190</span> are sent.</li>
+    <li>21 notes of channel 1, which double channel 0's lead at volume 6 of 29.</li>
+    <li>The ends of 25 notes in each pass, cut short at nine block entries.</li>
+    <li>The top of some samples: they are stored at as little as 0.48 of the MOD's rate.</li>
   </ul>
 </section>
 
 <footer>
   <p>Repository: <a href="https://github.com/ebenupton/electron-audio">github.com/ebenupton/electron-audio</a>. The code and models were produced with Anthropic's Claude, with many of the key ideas coming from the project's owner.</p>
-  <p>The music is the theme from <em>Lost Patrol</em> (Ocean, 1990) by Chris Glaister. The project began as a port of Chris Evans's (scarybeasts) BBC Micro sample player and owes him the idea, the tune and the discipline; the cut carrier is its own, because the Electron has neither of the chips his player relies on. The checks run on Thomas Harte's Clock Signal.</p>
+  <p>The music is the theme from <em>Lost Patrol</em> (Ocean, 1990) by Chris Glaister, and <em>Woodland</em> from <em>Superfrog</em> (Team17, 1993) music by Allister Brimble; the rights are theirs. The project began as a port of Chris Evans's (scarybeasts) BBC Micro sample player and owes him the idea, the choice of Lost Patrol and the discipline; the cut carrier is its own, because the Electron has neither of the chips his player relies on. The checks run on Thomas Harte's Clock Signal.</p>
 </footer>
 
 </main>
